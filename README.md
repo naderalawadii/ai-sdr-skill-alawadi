@@ -134,6 +134,12 @@ python skills/ai-sdr/scripts/sdr.py pipeline -w ./sdr-workspace \
 
 هتشوف ٤ شركات تجريبية: واحدة Hot، اتنين Warm (واحدة منهم عندها خبر تمويل من غير مصدر فماخدش ولا نقطة)، وواحدة اترفضت بالـ Anti-ICP. التفاصيل في [`examples/`](examples/README.md).
 
+### تابعني
+
+قنواتي:
+
+[YouTube](https://www.youtube.com/@naderalawadiofficial) · [Facebook](https://www.facebook.com/share/1HJVmhhFjQ/) · [Instagram](https://www.instagram.com/nader.alawadi.sales) · [LinkedIn](https://www.linkedin.com/in/al-awadii) · [TikTok](https://www.tiktok.com/@naderalawadi.saleswithai)
+
 </div>
 
 ---
@@ -240,6 +246,12 @@ python skills/ai-sdr/scripts/sdr.py pipeline -w ./sdr-workspace \
 ```
 
 Four made-up companies: one Hot, two Warm (one has funding news with no source, so it earns nothing for it) and one rejected by an Anti-ICP rule. See [`examples/`](examples/README.md).
+
+### Follow me
+
+My channels:
+
+[YouTube](https://www.youtube.com/@naderalawadiofficial) · [Facebook](https://www.facebook.com/share/1HJVmhhFjQ/) · [Instagram](https://www.instagram.com/nader.alawadi.sales) · [LinkedIn](https://www.linkedin.com/in/al-awadii) · [TikTok](https://www.tiktok.com/@naderalawadi.saleswithai)
 
 ---
 
