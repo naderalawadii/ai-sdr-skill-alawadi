@@ -1,0 +1,121 @@
+{
+  "_template": true,
+  "_readme": "Tailor every section during setup, then set _template to false. Scoring ids must match the criteria and signals written in icp.md.",
+  "version": 1,
+  "company": {
+    "name": "",
+    "website": ""
+  },
+  "locale": {
+    "timezone": "Africa/Cairo",
+    "work_days": ["sun", "mon", "tue", "wed", "thu"],
+    "holidays": [],
+    "language": "ar"
+  },
+  "goals": {
+    "monthly": {"hot": 40, "warm": 120},
+    "max_daily_multiplier": 2.0,
+    "sourcing_multiplier": 3.0
+  },
+  "scoring": {
+    "fit": {
+      "max": 50,
+      "criteria": [
+        {"id": "industry", "label": "Industry is on the ICP list", "weight": 15, "must_have": true},
+        {"id": "company_size", "label": "Headcount or revenue is inside the ICP band", "weight": 12, "must_have": true},
+        {"id": "geography", "label": "Operates in a market we serve", "weight": 8, "must_have": true},
+        {"id": "business_model", "label": "Business model matches (e.g. B2B, subscription)", "weight": 7, "must_have": false},
+        {"id": "pain_evidence", "label": "Public evidence of the problem we solve", "weight": 8, "must_have": false}
+      ]
+    },
+    "timing": {
+      "max": 30,
+      "signals": {
+        "inbound_interest": {"points": 25, "window_days": 14},
+        "website_visit": {"points": 18, "window_days": 14},
+        "funding": {"points": 20, "window_days": 90},
+        "leadership_change": {"points": 18, "window_days": 90},
+        "hiring_relevant_roles": {"points": 15, "window_days": 45},
+        "expansion": {"points": 15, "window_days": 90},
+        "tech_change": {"points": 12, "window_days": 120},
+        "public_pain_statement": {"points": 12, "window_days": 60},
+        "tech_in_use": {"points": 8, "window_days": null}
+      }
+    },
+    "reach": {
+      "max": 20,
+      "points": {
+        "email_verified": 12,
+        "email_accept_all": 6,
+        "email_unverified": 2,
+        "phone": 5,
+        "linkedin": 3
+      }
+    },
+    "tiers": {
+      "hot": {
+        "min_score": 75,
+        "requires_fresh_signal": true,
+        "requires_reachable": true,
+        "accept_catch_all": false,
+        "roles": ["economic_buyer", "decision_maker", "champion"]
+      },
+      "warm": {"min_score": 50}
+    }
+  },
+  "dedupe": {
+    "max_contacts_per_account": 3,
+    "account_cooldown_days": 90,
+    "nurture_recheck_days": 30
+  },
+  "team": [
+    {
+      "name": "",
+      "email": "",
+      "crm_owner_id": "",
+      "weight": 1,
+      "max_per_day": 0,
+      "active": true,
+      "segments": {"countries": [], "industries": [], "tiers": []}
+    }
+  ],
+  "routing": {
+    "keep_account_owner": true,
+    "fallback_owner": ""
+  },
+  "tools": {
+    "company_search": [],
+    "contact_search": [],
+    "email_finder": [],
+    "verifier": [],
+    "signals": [],
+    "crm": "",
+    "notify": []
+  },
+  "budget": {
+    "daily_credit_caps": {},
+    "stop_when_remaining_below": {},
+    "notes": ""
+  },
+  "crm": {
+    "system": "",
+    "lead_source_value": "AI SDR",
+    "write_mode": "create_and_update_own",
+    "field_map": {},
+    "create_task_for_owner": true,
+    "task_due_days": {"hot": 0, "warm": 3}
+  },
+  "notifications": {
+    "channel": "",
+    "recipients": [],
+    "mode": "draft"
+  },
+  "schedule": {
+    "time": "07:30",
+    "platform": "",
+    "task_reference": ""
+  },
+  "storage": {
+    "workspace_location": ""
+  }
+}

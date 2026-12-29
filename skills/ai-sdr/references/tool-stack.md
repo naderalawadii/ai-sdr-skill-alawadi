@@ -1,0 +1,176 @@
+# Tool stack
+
+Which tools the SDR needs, how to pick them from what the user already has,
+and how to spend their credits carefully.
+
+## Contents
+- The seven jobs
+- Step 5 procedure: inventory, map, gaps, recommend
+- Tool options by job
+- The enrichment waterfall
+- Credit math
+- Budget rules during a run
+- When there is no budget at all
+
+## The seven jobs
+
+Think in jobs, not brand names. Brands differ between users; the jobs do not.
+
+| Job | What it means | `config.json` key |
+|---|---|---|
+| 1. Company search | Find companies matching firmographic filters | `tools.company_search` |
+| 2. Signals | See trigger events and intent | `tools.signals` |
+| 3. Contact search | Find people by title at a company | `tools.contact_search` |
+| 4. Email and phone finder | Get contact details for a named person | `tools.email_finder` |
+| 5. Verification | Confirm an email will not bounce | `tools.verifier` |
+| 6. CRM | Store leads, owners and tasks | `tools.crm` |
+| 7. Notify | Tell reps and the manager | `tools.notify` |
+
+One tool often covers several jobs. A workable minimum is one data tool for
+jobs 1, 3 and 4, a verifier, web search for signals, and a CRM.
+
+## Step 5 procedure
+
+1. **Inventory.** Look at the tools, connectors and MCP servers actually
+   available in this session. Do not assume a tool exists because it is
+   popular, and do not assume its function names; read its tool descriptions.
+   If the assistant has a way to list or search connectors, use it.
+2. **Map** each available tool to the jobs it can do. Test each with one
+   cheap or free call (a filter lookup, a usage check, a single search) so the
+   mapping rests on a working connection, not a logo.
+3. **Check credits and plan limits** with the tool's own usage call where one
+   exists. Record the balance and reset date in `budget.notes`.
+4. **Name the gaps.** For each uncovered job, say what will not work without
+   it. "No verifier connected, so no lead can reach Hot on email alone."
+5. **Recommend the smallest fix.** One or two tools, chosen for the user's
+   market (see below), with the free-tier route first. If the assistant can
+   suggest or install connectors, offer it; otherwise give the user the name
+   and where to connect it.
+6. **Write** the final mapping into `config.json` `tools`, in the order to
+   try them, and caps into `budget`.
+
+Some servers need the user to sign in before their tools work. If a needed
+connector reports that it requires authorisation, tell the user which one and
+that the capability is unavailable until they connect it; do not work around
+it by guessing data.
+
+## Tool options by job
+
+These are examples to recognise, not a required list. Pricing, free tiers and
+connector availability change often, so check the tool's current terms rather
+than quoting numbers from memory.
+
+**Company search and contact search (jobs 1, 3)**
+- B2B databases with people and company filters: Apollo, Lusha, ZoomInfo,
+  Cognism, Clay, Hunter (Discover), ContactOut, Crunchbase, LinkedIn Sales
+  Navigator (used by a human; do not automate against it).
+- Local and SME businesses that are thin in B2B databases: maps and directory
+  data through a scraping platform such as Apify, chamber of commerce and
+  industry association member lists, exhibitor lists from trade shows.
+- Regional coverage varies a lot. For MENA, test each database on ten known
+  companies from the client list before relying on it; coverage of Arabic-name
+  companies and local mobile numbers is uneven.
+
+**Signals (job 2)**
+- Web and news search (Tavily, built-in web search, Google News): funding,
+  expansion, leadership changes, press releases.
+- Careers pages and job boards: hiring triggers.
+- Data-tool signal feeds: job changes, hiring surges, funding, technology
+  installs (Lusha signals, Apollo, Clay, BuiltWith, Crunchbase).
+- First-party intent: CRM intent features (for example HubSpot), website
+  visitor identification, marketing-platform engagement, closed-lost deals in
+  the CRM.
+
+**Email and phone finder, verification (jobs 4, 5)**
+- Finders: Hunter, ContactOut, Lusha, Apollo, RocketReach, Clay waterfalls.
+- Verifiers: Hunter Email Verifier, ContactOut verifier, NeverBounce,
+  ZeroBounce. Many finders return a verification status with the email; use
+  it, and re-verify only when the status is missing or older than 90 days.
+
+**CRM (job 6)**
+- HubSpot, Salesforce, Pipedrive, Zoho, Close, Attio, Odoo, a custom CRM with
+  an MCP server.
+- No CRM: a Google Sheet, Airtable base or Notion database works as a lead
+  store. See `crm-and-routing.md`.
+
+**Notify (job 7)**
+- Slack, Microsoft Teams, email (Gmail, Outlook), or just the CRM task.
+
+**Glue**
+- If the assistant cannot reach a tool directly, an automation platform with
+  an MCP server (Zapier, Make, n8n, Composio) can bridge it.
+
+## The enrichment waterfall
+
+No single provider has everyone. Try providers in order and stop at the first
+good answer, so each lead costs one credit rather than four.
+
+```
+for each shortlisted person:
+    try finder 1  -> verified email?  stop
+    try finder 2  -> verified email?  stop
+    try finder 3  -> any email?       verify it with the verifier
+    still nothing -> keep the LinkedIn URL and phone if found; email stays empty
+```
+
+Order the finders by (a) which has the best coverage for this market in the
+test above, then (b) which has the most free or unused credits. Record the
+order in `tools.email_finder`. Record which provider supplied each field in
+the candidate's `sources`, so weak providers can be dropped later.
+
+Never fill the gap by guessing `first.last@domain`. A guessed address that
+bounces damages the sender's domain reputation, and it breaks ground rule 1.
+
+## Credit math
+
+Do this in setup step 4 and show the user the numbers.
+
+```
+leads wanted per month        = hot goal + warm goal
+contacts to reveal per lead   ≈ 1.5 to 3   (some fail scoring after reveal)
+credits per reveal            = from the tool's pricing (email vs phone differ)
+credits needed per month      ≈ leads × contacts × credits per reveal
+```
+
+Compare with the credits available across the connected tools. If the need is
+larger, there are only four honest options, and the user picks:
+
+1. Lower the goals to what the credits support.
+2. Add a tool or upgrade a plan.
+3. Shift the mix: more Warm leads from free research, fewer phone reveals.
+4. Narrow the ICP so fewer reveals are wasted.
+
+Also set daily caps (`budget.daily_credit_caps`, per tool) of roughly the
+monthly allowance divided by working days, times 1.5, so one unusual run
+cannot drain the month.
+
+## Budget rules during a run
+
+- Check the balance at the start where the tool offers a usage call. If the
+  remaining balance is below `budget.stop_when_remaining_below`, skip that
+  tool and say so in the report.
+- Free operations first: filters, counts, search previews, company pages.
+- Reveal contact details only for the shortlist returned by
+  `sdr.py shortlist`, never for the raw search results.
+- Reveal email before phone unless the user's motion is call-first; phone
+  credits usually cost more.
+- Stop revealing once today's targets are covered by leads that passed
+  scoring. Extra qualified leads go to the backlog; extra credits are wasted.
+- If a tool errors or rate-limits, wait once and retry once, then move to the
+  next tool in the list. Do not loop.
+- Report credits used per tool at the end of every run.
+
+## When there is no budget at all
+
+The skill still works at lower volume:
+
+- Companies from web search, directories, maps data, exhibitor and member
+  lists, job boards and news.
+- People from company "team" and "about" pages, press releases, conference
+  speaker lists and public professional profiles found through web search.
+- Contact routes from what is published: an email on the company site, a
+  switchboard number, a public profile URL.
+- Free-tier credits of one finder and one verifier, saved for Hot candidates.
+
+Expect roughly a handful of well-evidenced leads per day rather than dozens,
+with more Warm than Hot. Say this to the user before they set goals.

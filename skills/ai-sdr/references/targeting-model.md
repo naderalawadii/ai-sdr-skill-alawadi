@@ -1,0 +1,211 @@
+# Building the targeting model
+
+ICP, DMU, Anti-ICP, trigger events and intent signals: how to derive them, how
+specific they must be, and how they become scoring rules.
+
+## Contents
+- The test every line must pass
+- ICP
+- DMU
+- Anti-ICP
+- Trigger events
+- Intent signals
+- Turning the model into `config.json`
+- Presenting it for approval
+- Worked example
+
+## The test every line must pass
+
+A targeting model is useful only if a search tool or a person reading a web
+page can decide yes or no. Before writing a line, ask: *could I check this for
+a company I have never heard of, in under two minutes, from public data or a
+connected tool?*
+
+| Fails the test | Passes |
+|---|---|
+| "Innovative companies that value quality" | "Logistics and last-mile delivery companies, 50 to 500 employees, HQ in Egypt, KSA or UAE" |
+| "Decision makers" | "COO, Head of Operations, Fleet Manager; in Arabic: مدير العمليات، مدير الأسطول" |
+| "Companies that are growing" | "Posted 3 or more driver or dispatcher jobs in the last 45 days" |
+
+Write the "how to verify" for every criterion. If there is no way to verify
+it, it does not belong in scoring; keep it as a note for the reps instead.
+
+## ICP
+
+The ICP describes companies, not people. Derive it from the best existing
+clients (see `setup-interview.md` step 2), not from who the user wishes they
+sold to.
+
+Cover these dimensions, and drop any that do not separate good customers from
+bad for this business:
+
+- **Firmographic:** industry and sub-industry, headcount or revenue band,
+  geography (HQ and where they operate), ownership (family business, VC
+  backed, listed, government), age or stage.
+- **Operational:** business model (B2B, B2C, marketplace, subscription), team
+  that would use the product and its size, sales motion, number of locations.
+- **Technographic:** tools in use that the offer complements or replaces, or
+  whose presence proves maturity.
+- **Situational:** a visible form of the problem (slow site, bad reviews
+  mentioning the issue, manual process visible in job ads).
+
+For each, decide **must have** or **nice to have**. Keep must-haves to three
+or four; every extra one shrinks the reachable market sharply. Then check the
+market is large enough for the goals: run the firmographic filters in a
+company search tool and note the count in `icp.md`. As a rule of thumb the
+reachable pool should be at least ten times the annual lead goal.
+
+Rank segments. If two kinds of customer buy for different reasons, they are
+two segments with their own triggers and message, and the daily run should
+work the best one first.
+
+## DMU
+
+The Decision Making Unit is the set of people who take part in the purchase.
+Getting the company right and the person wrong wastes the lead.
+
+For each role, record titles, seniority, what they care about, and whether to
+approach them first:
+
+| Role | Who they are |
+|---|---|
+| `economic_buyer` | Controls the budget and signs. In small companies, the founder or GM. |
+| `decision_maker` | Owns the problem and chooses the solution. Often the same person as above in SMEs. |
+| `champion` | Feels the pain daily and will push internally. Often the best first contact. |
+| `technical_evaluator` | Checks that it works and integrates. Can veto. |
+| `user` | Will use it. Useful for insight, rarely for starting a deal. |
+| `blocker` | Loses something if the deal happens (procurement, an incumbent's sponsor). Know them; do not lead with them. |
+
+Practical points:
+
+- **Titles vary by company size.** The buyer for the same product is the
+  Founder at 20 people, the Head of Sales at 200 and the VP Revenue Operations
+  at 2,000. Write title lists per size band if the ICP spans more than one.
+- **Include local-language titles and common variants.** In MENA, the same
+  person may be listed as "General Manager", "Managing Director", "CEO" or
+  "المدير العام". Search tools match on text, so list them all.
+- **List exclusions too:** intern, student, assistant, freelancer, consultant,
+  and titles that share a keyword but not the job ("Sales Engineer" when the
+  target is "Head of Sales").
+- **Decide contacts per account.** One to three, buyer or champion first. Set
+  `dedupe.max_contacts_per_account` to match.
+- The roles listed under `scoring.tiers.hot.roles` are the only ones that can
+  make a lead Hot. A verified email for an end user is a Warm lead.
+
+## Anti-ICP
+
+Who not to sell to, written as checkable rules with the reason, so nobody
+"fixes" the rule later without knowing why it exists.
+
+Sources: bad past customers, lost-deal reasons, segments the offer cannot
+serve (wrong country, wrong language, below minimum size, regulated sectors
+the company is not licensed for).
+
+- **Hard exclusions** disqualify outright: put the matched rule in the
+  candidate's `anti_icp` list, or encode it as a must-have that fails.
+- **Soft exclusions** only lower priority: leave them out of scoring and note
+  them in the handoff, or model them as a nice-to-have that is absent.
+
+Typical hard exclusions: below a minimum size, agencies and resellers when the
+offer is for end customers, government entities when the company cannot bid,
+companies that just signed a multi-year deal with a competitor, sanctioned
+markets.
+
+## Trigger events
+
+A trigger is something that *happened to the company* and creates or sharpens
+the need. It answers "why now". Start from the user's own wins: what had just
+happened before each client bought?
+
+| Family | Examples | Typical sources |
+|---|---|---|
+| Money | Funding round, acquisition, new budget year, big contract win | News, press releases, company blog, funding databases |
+| People | New executive in the buying role, founder hire of first X | LinkedIn posts, press, "job change" filters in data tools |
+| Hiring | Job ads for the team the product serves, or mentioning the problem | Company careers page, job boards |
+| Growth | New office, new country, new product line, new branch count | News, website changes, maps listings |
+| Change | Tool migration, rebrand, new website, new regulation or deadline | Technographic tools, changelogs, regulator sites |
+| Pain | Public outage, bad reviews about the problem, a complaint post | Review sites, social posts, app store reviews |
+
+For each trigger write: the `id`, why it creates a need for *this* offer, where
+to look, and how long it stays fresh. A funding round is useful for about 90
+days; a job ad for about 45; a website visit for about two weeks.
+
+## Intent signals
+
+A signal is something the company or person *does* that suggests they are
+looking. Weaker than a trigger on its own, strong in combination.
+
+- **First party** (the user's own data, strongest): demo or pricing page
+  visits, form fills that went nowhere, email replies, webinar attendance,
+  closed-lost deals now past their contract end date. Needs a connector to the
+  website analytics, visitor identification tool, CRM or marketing platform.
+- **Second party:** engagement with the user's or a competitor's posts,
+  reviews left on a competitor, membership of a relevant community.
+- **Third party:** topic research spikes from intent data vendors, technology
+  installs, comparison-page activity.
+
+Be honest in `icp.md` about which signals are actually obtainable with the
+tools connected. A signal nobody can observe should not carry points.
+
+## Turning the model into `config.json`
+
+The model has to be mirrored into scoring, with matching ids:
+
+- Each ICP criterion becomes an entry in `scoring.fit.criteria` with an `id`,
+  a `label`, a `weight` and `must_have`. Weights are relative; give the
+  criteria that best separated good clients from bad the largest weights.
+- Each trigger and intent signal becomes an entry in
+  `scoring.timing.signals` with `points` and `window_days` (`null` for
+  evergreen facts such as technology in use). Give the most points to the
+  events that preceded the user's real wins.
+- Tier thresholds and the roles that count as decision roles go in
+  `scoring.tiers`.
+- Then set `"_template": false` and run `validate`.
+
+The split is 50 points for fit, 30 for timing and 20 for reach. Change the
+`max` values only if the user has a reason, for example a business where
+timing is everything.
+
+## Presenting it for approval
+
+Show the model as a one-page summary in the user's language, not as the raw
+file:
+
+1. "Your best customers look like this" (three or four bullets, with the
+   client evidence).
+2. "So we will target" (the ICP table, must-haves marked).
+3. "We will approach these people" (DMU, first contact marked).
+4. "We will never contact" (Anti-ICP and exclusion counts).
+5. "We will treat these as a reason to reach out now" (triggers and signals,
+   and which ones the current tools can actually see).
+6. "This gives a market of about N companies" (the count).
+7. Two or three real example companies that match, as a sanity check. Run the
+   exclusion check on them first.
+
+Ask what looks wrong rather than whether it looks right. Revise, record the
+approval date in `icp.md`, and move on.
+
+## Worked example
+
+A company selling fleet-tracking software in Egypt and Saudi Arabia.
+
+- **Evidence:** 38 clients; the 9 best by revenue are all last-mile delivery
+  or FMCG distributors with 30 to 400 vehicles.
+- **ICP:** industry in {last-mile delivery, FMCG distribution, cold chain}
+  (must); 50 to 1,000 employees (must); operates in EG or KSA (must); owns its
+  fleet rather than outsourcing (nice); job ads mention dispatch or route
+  planning (nice).
+- **DMU:** economic buyer = COO or GM; champion = Fleet Manager or Head of
+  Operations; technical evaluator = IT Manager; blocker = the existing
+  telematics vendor's internal sponsor.
+- **Anti-ICP:** fewer than 15 vehicles (hard: deal too small to serve);
+  ride-hailing platforms (hard: drivers own the vehicles); government fleets
+  (soft: 12-month tender cycle).
+- **Triggers:** `expansion` new branch or city, 90 days; `hiring_relevant_roles`
+  three or more driver or dispatcher ads, 45 days; `leadership_change` new COO
+  or Fleet Manager, 90 days; `funding`, 90 days.
+- **Signals:** `website_visit` pricing page, 14 days; `public_pain_statement`
+  reviews complaining of late deliveries, 60 days; `tech_in_use` a competitor's
+  tracking app visible in driver job ads, evergreen.
+- **Hot:** all must-haves, a fresh trigger with a link, verified email or
+  direct phone for the COO, GM or Fleet Manager.

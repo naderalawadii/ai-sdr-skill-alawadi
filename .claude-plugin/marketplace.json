@@ -1,0 +1,11 @@
+{
+  "name": "ai-sdr-skill",
+  "owner": {"name": "naderalawadii"},
+  "plugins": [
+    {
+      "name": "ai-sdr",
+      "source": "./",
+      "description": "An AI Sales Development Rep that builds your targeting model and delivers qualified B2B leads to your CRM every day."
+    }
+  ]
+}

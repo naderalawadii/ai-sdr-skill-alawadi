@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+# A workspace holds client lists and personal data. Never commit one here.
+sdr-workspace/
+*-workspace/
+raw.json
+shortlist.json
+enriched.json
+result.json

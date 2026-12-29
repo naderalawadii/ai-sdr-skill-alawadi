@@ -1,0 +1,73 @@
+[
+  {
+    "company": "Example Last Mile Co",
+    "domain": "example-lastmile.test",
+    "country": "Egypt",
+    "industry": "Last-mile delivery",
+    "employees": 180,
+    "contact_name": "Sara Example",
+    "title": "Chief Operating Officer",
+    "dmu_role": "economic_buyer",
+    "email": "sara@example-lastmile.test",
+    "email_status": "verified",
+    "linkedin_url": "https://www.linkedin.com/in/sara-example",
+    "fit": {"industry": true, "company_size": true, "geography": true, "business_model": true, "pain_evidence": true},
+    "signals": [
+      {"type": "expansion", "date": "2026-03-03", "source_url": "https://news.example.test/lastmile-riyadh", "note": "Opened a Riyadh branch"}
+    ],
+    "sources": ["web_search", "email_finder"],
+    "why_now": "Opened a Riyadh branch on 3 March and is advertising for 12 drivers."
+  },
+  {
+    "company": "Example Cold Chain LLC",
+    "domain": "example-coldchain.test",
+    "country": "Saudi Arabia",
+    "industry": "Cold chain",
+    "employees": 420,
+    "contact_name": "Omar Example",
+    "title": "Fleet Manager",
+    "dmu_role": "champion",
+    "email": "omar@example-coldchain.test",
+    "email_status": "accept_all",
+    "fit": {"industry": true, "company_size": true, "geography": true, "business_model": true},
+    "signals": [
+      {"type": "tech_in_use", "source_url": "https://jobs.example.test/coldchain-driver", "note": "Driver job ad names a competing tracking app"}
+    ],
+    "sources": ["web_search"],
+    "why_now": "Strong fit, no trigger yet: same profile as our FMCG distribution clients."
+  },
+  {
+    "company": "Example Ride Hailing",
+    "domain": "example-rides.test",
+    "country": "Egypt",
+    "industry": "Ride hailing",
+    "contact_name": "Mona Example",
+    "title": "General Manager",
+    "dmu_role": "economic_buyer",
+    "email": "mona@example-rides.test",
+    "email_status": "verified",
+    "fit": {"industry": false, "company_size": true, "geography": true},
+    "anti_icp": ["ride_hailing_platform"],
+    "signals": [],
+    "sources": ["company_search"]
+  },
+  {
+    "company": "Example FMCG Distribution",
+    "domain": "example-fmcg.test",
+    "country": "Egypt",
+    "industry": "FMCG distribution",
+    "employees": 95,
+    "contact_name": "Karim Example",
+    "title": "Head of Operations",
+    "dmu_role": "decision_maker",
+    "email": "karim@example-fmcg.test",
+    "email_status": "verified",
+    "phone": "+20 2 0000 0000",
+    "fit": {"industry": true, "company_size": true, "geography": true},
+    "signals": [
+      {"type": "funding", "date": "2026-03-05", "note": "Heard they raised money (no link found)"}
+    ],
+    "sources": ["company_search", "email_finder"],
+    "why_now": "Fits the profile; funding rumour could not be sourced."
+  }
+]
