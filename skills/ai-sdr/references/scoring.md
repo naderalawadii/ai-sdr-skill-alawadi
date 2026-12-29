@@ -10,6 +10,9 @@ they can be explained to a user or applied by hand when code cannot run.
 - Duplicate rules
 - Daily quota
 - Owner assignment
+- The audit
+- Outcomes and stats
+- Reading the output (flags, summary counts, config keys easy to miss)
 - Scoring by hand
 
 ## Candidate record
@@ -324,9 +327,49 @@ true.
 reached. Without a CRM, reps fill the `outcome` column of `lead-sheet.csv`
 instead and `stats` reads it from there. Free text is read where its
 meaning is plain ("Meeting booked", "اجتماع", "Won!"); anything else is
-listed under `outcomes_not_understood` instead of being counted as a stage. `stats` joins outcomes to the
-ledger and reports delivered, meetings, disqualified and rates by tier,
-signal, source, DMU role and owner.
+listed under `outcomes_not_understood` instead of being counted as a stage.
+`stats` joins outcomes to the ledger and reports delivered, meetings,
+disqualified and rates by tier, signal, source, DMU role and owner.
+
+## Reading the output
+
+Every scored record carries `flags`. They say why a number is what it is;
+quote them in the report notes instead of guessing.
+
+| Flag or reason | Meaning |
+|---|---|
+| `not_hot_because:<why>` | Scored Warm; the reason it is not Hot (score, no fresh signal, no verified contact, role, signal type) |
+| `cannot_reach_warm:best_possible_X_of_Y` | Even with a verified email and a phone it stays under Warm; do not spend a lookup |
+| `unknown_must_have:<ids>` | A must-have criterion was left out of `fit`; research it, it is not a pass |
+| `unknown_signal_type:<type>` | The signal's `type` is not in `scoring.timing.signals`; no points |
+| `stale_signal:<type>` | Dated outside its `window_days`; no points |
+| `signal_without_date_ignored`, `signal_without_source_ignored`, `signal_source_is_not_a_link_ignored`, `signal_dated_in_future_ignored` | The signal lacks what makes it checkable; no points |
+| `fit_is_not_an_object_ignored` | `fit` was not `{"criterion_id": true/false}`; fit scored as unknown |
+| `generic_mailbox_not_counted_as_verified` | A shared or role mailbox; no email points |
+| `invalid_email_ignored`, `guessed_email_discarded` | The address failed verification or was built from a pattern; not kept |
+| `switchboard_phone_not_counted` | The number is a company line, not this person's |
+| `role_not_delivered:<role>` | The `dmu_role` is not in `dmu.deliverable_roles` |
+| `account_reopened_by_new_signal` | The company already has delivered contacts; `already_delivered_here` names them and `contact_slots_left` says how many more may go |
+| `no_identity` | The record has no company, domain, email or LinkedIn URL |
+
+`best_possible` on a record is its score if every contact route were found.
+In summaries: `waiting_for_lookup` counts people who would qualify with an
+email and have not been looked up; `not_needed_today` (precheck) are good
+candidates beyond today's quota, left for the next run without spending;
+`crm_writes_not_confirmed` (commit) are leads whose CRM write was never
+marked `synced` or given a `crm_id`, so they were queued, not recorded.
+
+Config keys that are easy to miss:
+
+- `locale.work_days`: three-letter day names (`sun` … `sat`). Quota, task
+  dates and "nothing is due today" all follow it, with `locale.holidays`.
+- `scoring.reach.points`: `email_verified`, `email_accept_all`,
+  `email_unverified`, `phone` (a direct or mobile number) and `linkedin`.
+- `scoring.tiers.hot.requires_fresh_signal` and `requires_reachable`
+  (both true unless set to false): Hot needs a dated signal inside its
+  window, and a verified email or a direct phone.
+- Keys starting with `_` (`_readme`, `_template`) are notes for people; the
+  script reads only `_template`, to know the file was never tailored.
 
 ## Scoring by hand
 

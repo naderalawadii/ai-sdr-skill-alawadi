@@ -2,6 +2,7 @@
 import csv
 import datetime as dt
 import io
+import re
 import json
 import os
 import shutil
@@ -1418,6 +1419,35 @@ class Hardening(Base):
                                "--date", "2026-03-10", "--ignore-quota"], capture_output=True, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("سارة حسن", done.stdout.decode("utf-8"))
+
+
+class Documentation(unittest.TestCase):
+    """What the script can say must be explained somewhere a reader will find it."""
+
+    def docs(self):
+        text = ""
+        for folder, _, names in os.walk(os.path.join(ROOT, "skills", "ai-sdr")):
+            for name in names:
+                if name.endswith(".md"):
+                    with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                        text += fh.read()
+        return text
+
+    def test_every_flag_and_drop_reason_is_explained(self):
+        with open(os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py"), encoding="utf-8") as fh:
+            code = fh.read()
+        said = set(re.findall(r'(?:flags|notes)\.append\(f?"([a-z][a-z0-9_]+)(?=[:"{])', code))
+        said |= set(re.findall(r'reason = \(?f?"([a-z_]+):', code))
+        docs = self.docs()
+        self.assertGreater(len(said), 20)
+        self.assertEqual(sorted(word for word in said if word not in docs), [])
+
+    def test_every_key_of_the_config_template_is_explained(self):
+        with open(os.path.join(ROOT, "skills", "ai-sdr", "assets", "templates", "config.json"),
+                  encoding="utf-8") as fh:
+            keys = set(re.findall(r'"([a-z_]+)":', fh.read()))
+        docs = self.docs()
+        self.assertEqual(sorted(key for key in keys if key not in docs), [])
 
 
 class Package(unittest.TestCase):
