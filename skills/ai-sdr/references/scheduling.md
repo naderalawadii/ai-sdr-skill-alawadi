@@ -23,7 +23,9 @@ answers and what they change:
 
 Adjust `icp.md` and `config.json`, re-run on the same batch, and continue
 until the user would pass most of the list to their reps. Then write the
-approved pilot leads to the CRM and `commit` them.
+approved pilot leads to the CRM and `commit` them. Set `setup.steps.pilot` to
+true only after a pilot the user has seen; a schedule without one is the
+commonest way this skill disappoints.
 
 ## What the schedule needs
 
@@ -64,8 +66,15 @@ This is an unattended scheduled run:
 - Stay within the credit caps in config.json.
 - Save the updated workspace when you finish.
 
+Connectors this run needs: <the tools listed in config.json, by name>
+Lead store: <CRM name, or the sheet's location>
+Write the report and the notes for reps in: <language>
+Rep notifications: <draft only | send to the channel in config.json>
 Send the report to: <channel or address>
 ```
+
+Do not hand over or schedule this prompt until `validate` reports
+`ready_for_daily_run: true`.
 
 If the skill is not installed where the schedule runs, add the location of
 its files (for example the repository URL) so the run can read `SKILL.md`
@@ -90,8 +99,10 @@ Write the cron-style schedule in the user's local time. For Sunday to
 Thursday at 07:30 Cairo time that is `30 7 * * 0-4` in `Africa/Cairo`; for
 Monday to Friday it is `30 7 * * 1-5`.
 
-Record in `config.json` `schedule`: the time, the platform, and the task's
-id or name so it can be found, paused or changed later.
+Record in `config.json` `schedule`: the time, the cron expression, the
+platform, and the task's id or name so it can be found, paused or changed
+later. Set `goals.start_date` to the first scheduled day, then set
+`setup.steps.schedule` to true.
 
 If the assistant cannot schedule anything in the current environment, say so
 plainly, give the user the filled-in prompt, and explain the one-click

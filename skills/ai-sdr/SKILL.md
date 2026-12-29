@@ -46,20 +46,27 @@ automated prospecting usually fails.
    explicit go-ahead.
 7. **Use the user's language.** Reply in the language and register they write
    in (Arabic, including Egyptian or Gulf dialect, or English), and keep sales
-   terms such as ICP, Lead and CRM in English the way they do. Workspace file
-   names and config keys stay in English so the scripts can read them.
+   terms such as ICP, Lead and CRM in English the way they do. Record it in
+   `locale.language`: reports, and everything a rep reads (why now, opener,
+   handoff note), are written in that language, or in `locale.rep_language`
+   when the team works in a different one. File names, config keys, ids and
+   the prose of `icp.md` and `company-profile.md` stay in English so scripts
+   and later runs read them the same way; names, titles and search phrases
+   stay in the language they are used in.
 
 ## Pick the mode
 
 | Situation | Mode |
 |---|---|
-| No workspace exists, or `validate` reports errors | **Setup** |
+| No workspace exists, `validate` reports errors, or it says `ready_for_daily_run: false` | **Setup**, resumed at the step `validate` names |
 | A scheduled trigger fired, or the user says "run today's leads" | **Daily run** |
 | The user asks how it is going, or wants better leads | **Review and tuning** |
 | The user changes goals, team, offer or tools | **Update**: edit the workspace, re-validate, confirm the change back |
 
 If the message is a scheduled-task prompt naming a workspace location, it is a
-daily run: load that workspace and do not ask questions.
+daily run: load that workspace and do not ask questions. If `validate` says
+the workspace is not ready, do not improvise a run: report which setup step
+is open and stop.
 
 ## The workspace
 
@@ -72,12 +79,17 @@ nothing can pick up where the last one stopped.
 | `icp.md` | ICP, DMU, Anti-ICP, trigger events, intent signals, search recipes |
 | `config.json` | Goals, scoring weights, team and routing, tools, budget, CRM mapping, schedule |
 | `exclusions.csv` | Existing clients, open deals, competitors, partners, do-not-contact |
-| `ledger.csv` | Every lead ever evaluated or delivered: the memory that prevents duplicates |
+| `ledger.csv` | Every person delivered or scored below Warm: the memory that prevents duplicates |
 | `backlog.json` | Qualified leads held for the next run |
-| `reports/` | One Markdown report per run |
+| `seen.json` | Companies rejected at the shortlist, so they are not researched again tomorrow |
+| `runs.json` | Per-day counts the report is built from (targets, drops, credits) |
+| `lead-sheet.csv` | The lead store when there is no CRM: one row per delivered lead, with the handoff |
+| `outcomes.csv` | What sales did with each lead, filled in at review time |
+| `reports/` | One report per run, plus `<date>.notes.md` for the sections you write |
 
 Create it with `python scripts/sdr.py init --workspace <dir>` (templates are
-in `assets/templates/`).
+in `assets/templates/`). Decide where it lives before step 1, because every
+step writes to it.
 
 **Where it lives matters more than anything else in setup**, because many
 agents start each scheduled run on a clean machine:
@@ -97,9 +109,19 @@ repeat it in the scheduled-task prompt.
 ## Setup
 
 Run these in order. Each step ends with something written to the workspace,
-so a setup interrupted halfway can resume. Tell the user at the start that
-there are seven steps and roughly how long it takes (20 to 40 minutes of their
+and with its flag set to `true` under `setup.steps` in `config.json`, so a
+setup interrupted halfway resumes at the right place and a daily run never
+starts on a half-built workspace. Tell the user at the start that there are
+seven steps and roughly how long it takes (20 to 40 minutes of their
 attention), and say which step you are on as you go.
+
+Before step 1, take one minute to list which tools are connected in this
+session (search, data tools, CRM, scheduler). Steps 3 and 4 lean on them: a
+market count needs a search tool, and the credit maths needs balances. When a
+step needs something that is not available yet, do the rest of the step, write
+the gap as one line in `setup.open_items`, leave that step's flag `false`, and
+carry on. Come back to the open items before the pilot. Never fill a gap with
+a guess to make a step look finished.
 
 1. **Brief and knowledge base.** Read what already exists before asking
    anything: the website, uploaded decks, case studies, the CRM. Then ask only
@@ -108,7 +130,9 @@ attention), and say which step you are on as you go.
 2. **Existing clients and exclusions.** Get the client list (CRM export, CSV,
    pasted names). It does two jobs: it is the evidence for the ICP, and it
    becomes `exclusions.csv` so no client is ever prospected. Add open deals,
-   competitors, partners and do-not-contact entries.
+   competitors, partners and do-not-contact entries. Get the domain for every
+   company: a row with only a name is matched by name alone, which misses
+   trading names and Arabic or English variants.
 3. **Targeting model.** Build the ICP, DMU, Anti-ICP, trigger events and
    intent signals from the evidence, show them to the user, and revise until
    they approve. Write `icp.md` and mirror the criteria and signals into
@@ -117,22 +141,29 @@ attention), and say which step you are on as you go.
    for this business, working days and timezone, who is on the sales team and
    how leads are split. Check the goals against reality before accepting them
    (see "Credit math" in `references/tool-stack.md`); an impossible target
-   produces junk.
+   produces junk. If the goal and the budget conflict, show the user the
+   numbers and let them choose; until they do, record their stated goal and
+   put the conflict in `goals.note` and `setup.open_items`.
 5. **Tools.** List what is already connected, map each tool to a job, name
    the gaps and recommend the smallest stack that covers them.
    See `references/tool-stack.md`.
 6. **CRM and handoff.** Agree the field mapping, how duplicates are detected,
    who owns what, and how reps are told. Prove it with one test record the
-   user can see, then remove it only if the user asks.
+   user can see, then remove it only if the user asks. With no CRM, the lead
+   store is `lead-sheet.csv` or a shared sheet with the same columns.
    See `references/crm-and-routing.md`.
-7. **Pilot, then schedule.** Run the daily pipeline once for five to ten
-   leads with the user watching. Adjust the model on their reaction. Only then
-   create the scheduled task. See `references/scheduling.md`.
+7. **Pilot, then schedule.** Close the open items. Run the daily pipeline once
+   for five to ten leads with the user watching, and adjust the model on their
+   reaction. Only then create the scheduled task and set `goals.start_date` to
+   the first scheduled day, so the first month's target is prorated.
+   See `references/scheduling.md`.
 
-Finish setup with `python scripts/sdr.py validate --workspace <dir>` and fix
-every error. Then give the user a short summary: who is being targeted, the
-daily numbers, where leads land, when the run happens, and what it costs in
-tool credits.
+Finish setup with `python scripts/sdr.py validate --workspace <dir>`: fix
+every error, read every warning, and check that `ready_for_daily_run` is
+true. Then give the user a short summary: who is being targeted, the daily
+numbers, where leads land, when the run happens, what it costs in tool
+credits, and anything still open. Raise the points in
+`references/compliance.md` that apply to their markets in that summary.
 
 ## Daily run
 
@@ -146,26 +177,31 @@ full procedure and the failure handling. The shape is:
 3. **Source** companies, signals first (who shows a trigger or intent signal
    right now), then lookalikes of the best clients. Aim for the
    `candidates_to_source` number from `quota`.
-4. **Shortlist** with `shortlist`: drops exclusions, duplicates and failed
-   must-haves, and ranks the rest so credits go to the best.
-5. **Find people**: the DMU roles from `icp.md` at each shortlisted company.
+4. **Shortlist** with `shortlist`: drops exclusions, companies already worked
+   or recently rejected, failed must-haves and anything that cannot reach
+   Warm, and ranks the rest so credits go to the best.
+5. **Find people**: the deliverable DMU roles from `icp.md` at each
+   shortlisted company. Run `pipeline` on the names before paying for anyone,
+   so people on the exclusion list or already delivered cost nothing.
 6. **Enrich and verify** contact details through the tool waterfall.
 7. **Score and tier** with `pipeline`: Hot, Warm, Nurture or dropped, with an
-   owner on every delivered lead.
-8. **Write the handoff** for each delivered lead: why this company, why now
-   (with the source link), who the person is in the deal, and a suggested
-   first line for the rep.
-9. **Deliver** to the CRM, then `commit` so the ledger matches what actually
-   landed.
-10. **Report** with `report`, add what went wrong and what you would change,
-    and send it to the channel in `config.json`.
+   owner and a task date on every delivered lead.
+8. **Write the handoff** on each delivered lead: `why_now` (with the source),
+   `opener`, and `handoff_note` saying who the person is in the deal.
+9. **Audit** with `audit`: it rejects leads with missing evidence, invented-
+   looking data or a tier the record does not support. Fix or remove them.
+10. **Deliver** to the CRM (or let `commit` write the lead sheet), then
+    `commit` so the ledger matches what actually landed.
+11. **Report**: write your own sections to `reports/<date>.notes.md`, run
+    `report`, and send it to the channel in `config.json`.
 
 ## Review and tuning
 
 Leads improve only if the model learns from what sales did with them. Weekly,
 or when asked, follow `references/review-and-tuning.md`: read back the CRM
-outcome of delivered leads, find which criteria and signals predicted the good
-ones, and propose specific changes to `icp.md` and the scoring weights. The
+outcome of delivered leads into `outcomes.csv`, run `stats` to see which
+tiers, signals and sources led to meetings, and propose specific changes to
+`icp.md` and the scoring weights. The
 user approves changes to who is targeted; log each one in the ICP change log.
 
 ## Scripts
@@ -179,8 +215,10 @@ python scripts/sdr.py validate  -w <workspace>
 python scripts/sdr.py quota     -w <workspace>
 python scripts/sdr.py shortlist -w <workspace> --in raw.json --limit N --out shortlist.json
 python scripts/sdr.py pipeline  -w <workspace> --in enriched.json --out result.json
+python scripts/sdr.py audit     -w <workspace> --in result.json
 python scripts/sdr.py commit    -w <workspace> --in result.json
 python scripts/sdr.py report    -w <workspace>
+python scripts/sdr.py stats     -w <workspace> --days 30
 ```
 
 The candidate record the scripts expect, and the scoring rules they apply,
@@ -202,6 +240,7 @@ workspace location, and say in the report that scoring was done manually.
 | `references/crm-and-routing.md` | Setup step 6, and for every CRM write |
 | `references/scheduling.md` | Setup step 7: creating the scheduled task on each platform |
 | `references/daily-run.md` | Before the first daily run of a session |
+| `references/search-recipes.md` | Sourcing companies, signals and people; when searches come back thin |
 | `references/scoring.md` | Building candidate records; scoring without code |
 | `references/review-and-tuning.md` | Weekly review, or when lead quality is questioned |
 | `references/compliance.md` | Setup, and whenever a new data source or market is added |

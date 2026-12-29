@@ -47,7 +47,14 @@ jobs 1, 3 and 4, a verifier, web search for signals, and a CRM.
    suggest or install connectors, offer it; otherwise give the user the name
    and where to connect it.
 6. **Write** the final mapping into `config.json` `tools`, in the order to
-   try them, and caps into `budget`.
+   try them, and caps into `budget`. Only tools that passed the test call in
+   item 2 go in the job lists, because a daily run treats everything listed
+   there as available. Tools you recommend that are not connected yet go in
+   `tools.recommended_not_connected`, each with the job it would cover.
+
+If nothing is connected at all, the step is not finished: say plainly that a
+daily run has nowhere to look, give the user the two or three connections to
+make first, and leave `setup.steps.tools` false.
 
 Some servers need the user to sign in before their tools work. If a needed
 connector reports that it requires authorisation, tell the user which one and
@@ -132,6 +139,12 @@ credits per reveal            = from the tool's pricing (email vs phone differ)
 credits needed per month      ≈ leads × contacts × credits per reveal
 ```
 
+Take credits per reveal and the available balance from the tool's own usage
+or pricing call, never from memory, and record the figures in
+`budget.credits_per_reveal` and `budget.notes`. If no tool is connected yet,
+do the sum with "unknown" in those places, show the user which numbers are
+missing, and add an open item to finish it once the tools are in.
+
 Compare with the credits available across the connected tools. If the need is
 larger, there are only four honest options, and the user picks:
 
@@ -154,8 +167,11 @@ cannot drain the month.
   `sdr.py shortlist`, never for the raw search results.
 - Reveal email before phone unless the user's motion is call-first; phone
   credits usually cost more.
-- Stop revealing once today's targets are covered by leads that passed
-  scoring. Extra qualified leads go to the backlog; extra credits are wasted.
+- Reveal in shortlist order and stop when the people with a verified route
+  number about a third more than today's targets. Extra qualified leads go to
+  the backlog; extra credits are wasted.
+- Never pay for someone `pipeline` would drop: run the names through it first
+  (see "Check before you pay" in `daily-run.md`).
 - If a tool errors or rate-limits, wait once and retry once, then move to the
   next tool in the list. Do not loop.
 - Report credits used per tool at the end of every run.
@@ -168,8 +184,9 @@ The skill still works at lower volume:
   lists, job boards and news.
 - People from company "team" and "about" pages, press releases, conference
   speaker lists and public professional profiles found through web search.
-- Contact routes from what is published: an email on the company site, a
-  switchboard number, a public profile URL.
+- Contact routes from what is published: a named email on the company site
+  or a public profile URL. A switchboard number or an `info@` address goes in
+  the note but does not count as reaching the person.
 - Free-tier credits of one finder and one verifier, saved for Hot candidates.
 
 Expect roughly a handful of well-evidenced leads per day rather than dozens,

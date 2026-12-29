@@ -10,12 +10,15 @@
     "timezone": "Africa/Cairo",
     "work_days": ["sun", "mon", "tue", "wed", "thu"],
     "holidays": [],
-    "language": "ar"
+    "language": "ar",
+    "rep_language": ""
   },
   "goals": {
     "monthly": {"hot": 40, "warm": 120},
     "max_daily_multiplier": 2.0,
-    "sourcing_multiplier": 3.0
+    "sourcing_multiplier": 3.0,
+    "start_date": "",
+    "note": ""
   },
   "scoring": {
     "fit": {
@@ -63,10 +66,15 @@
       "warm": {"min_score": 50}
     }
   },
+  "dmu": {
+    "deliverable_roles": ["economic_buyer", "decision_maker", "champion"],
+    "exclude_title_keywords": ["intern", "student", "trainee", "assistant", "freelance", "volunteer", "متدرب", "طالب"]
+  },
   "dedupe": {
-    "max_contacts_per_account": 3,
+    "max_contacts_per_account": 2,
     "account_cooldown_days": 90,
-    "nurture_recheck_days": 30
+    "nurture_recheck_days": 30,
+    "disqualified_recheck_days": 180
   },
   "team": [
     {
@@ -90,15 +98,18 @@
     "verifier": [],
     "signals": [],
     "crm": "",
-    "notify": []
+    "notify": [],
+    "recommended_not_connected": []
   },
   "budget": {
     "daily_credit_caps": {},
     "stop_when_remaining_below": {},
+    "credits_per_reveal": {},
     "notes": ""
   },
   "crm": {
     "system": "",
+    "location": "",
     "lead_source_value": "AI SDR",
     "write_mode": "create_and_update_own",
     "field_map": {},
@@ -112,10 +123,24 @@
   },
   "schedule": {
     "time": "07:30",
+    "cron": "",
     "platform": "",
     "task_reference": ""
   },
   "storage": {
     "workspace_location": ""
+  },
+  "setup": {
+    "steps": {
+      "brief": false,
+      "exclusions": false,
+      "targeting_approved": false,
+      "goals_and_team": false,
+      "tools": false,
+      "lead_store": false,
+      "pilot": false,
+      "schedule": false
+    },
+    "open_items": []
   }
 }

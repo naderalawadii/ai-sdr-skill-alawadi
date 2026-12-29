@@ -4,7 +4,7 @@
 The agent does the judgement work (research, reading signals, writing the
 "why now"). This script does the arithmetic and bookkeeping that must come out
 the same on every run: today's quota, duplicate removal, scoring and tiering,
-owner assignment, the ledger and the daily report.
+owner assignment, the pre-delivery audit, the ledger and the daily report.
 
 Standard library only. Python 3.8+.
 
@@ -13,11 +13,14 @@ Standard library only. Python 3.8+.
     python sdr.py quota     --workspace DIR [--date YYYY-MM-DD]
     python sdr.py shortlist --workspace DIR --in raw.json --limit N [--out f.json]
     python sdr.py pipeline  --workspace DIR --in enriched.json [--out result.json]
+    python sdr.py audit     --workspace DIR --in result.json
     python sdr.py commit    --workspace DIR --in result.json
     python sdr.py report    --workspace DIR [--date YYYY-MM-DD]
+    python sdr.py stats     --workspace DIR [--days 30]
 
 Every command prints JSON to stdout (report prints Markdown) and exits non-zero
-with a readable message on bad input.
+with a readable message on bad input. With --out, the full result goes to the
+file and only a short summary is printed.
 """
 from __future__ import annotations
 
@@ -41,9 +44,17 @@ LEDGER_FIELDS = [
     "date", "lead_id", "tier", "score", "company", "domain", "country",
     "industry", "contact_name", "title", "dmu_role", "email", "email_status",
     "phone", "linkedin_url", "top_signal", "signal_date", "source_url",
-    "sources", "owner", "crm_id", "crm_status", "why_now",
+    "sources", "owner", "crm_id", "crm_status", "why_now", "opener",
 ]
-EXCLUSION_FIELDS = ["type", "company", "domain", "email", "note"]
+SHEET_FIELDS = [
+    "date", "tier", "score", "owner", "task_due", "company", "contact_name",
+    "title", "dmu_role", "email", "email_status", "phone", "linkedin_url",
+    "country", "industry", "why_now", "source_url", "opener", "handoff_note",
+    "lead_id", "status", "rep_notes", "outcome",
+]
+EXCLUSION_FIELDS = ["type", "company", "domain", "email", "contact_name",
+                    "linkedin_url", "note"]
+OUTCOME_FIELDS = ["lead_id", "email", "outcome", "reason", "updated"]
 DELIVERED_TIERS = ("hot", "warm")
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 FREE_MAIL = {
@@ -58,6 +69,89 @@ LEGAL_SUFFIXES = {
     "dmcc", "jsc", "pjsc", "the",
     # Arabic company words, already folded by fold_arabic()
     "شركه", "مؤسسه", "ش", "م", "ذ",
+}
+# Shared inboxes reach a department, not the decision maker.
+GENERIC_MAILBOXES = {
+    "info", "contact", "contactus", "hello", "hi", "sales", "support", "admin",
+    "office", "enquiries", "inquiries", "enquiry", "inquiry", "mail", "team",
+    "marketing", "hr", "jobs", "careers", "career", "billing", "accounts",
+    "help", "service", "customerservice", "noreply", "no-reply", "webmaster",
+    "reception", "general",
+}
+PLACEHOLDER_DOMAINS = {"example.com", "example.org", "example.net", "test.com",
+                       "domain.com", "company.com", "email.com"}
+PLACEHOLDER_NAMES = {"john doe", "jane doe", "test", "test test", "first last",
+                     "firstname lastname", "n a", "unknown", "tbd"}
+# What different verifiers call the same three answers.
+VERIFIED_WORDS = {"verified", "valid", "deliverable", "ok", "safe"}
+CATCH_ALL_WORDS = {"accept_all", "acceptall", "catch_all", "catchall", "risky"}
+INVALID_WORDS = {"invalid", "undeliverable", "bounce", "bounced", "disposable",
+                 "not_found", "does_not_exist"}
+# furthest stage a lead reached, weakest first
+OUTCOME_RANK = {"not_contacted": 0, "contacted": 1, "replied": 2, "meeting": 3,
+                "qualified": 4, "won": 5}
+SHARED_PHONE_TYPES = {"switchboard", "main", "company", "office", "general", "reception"}
+SETUP_STEPS = ("brief", "exclusions", "targeting_approved", "goals_and_team",
+               "tools", "lead_store", "pilot", "schedule")
+# Spellings that mean the same country, so routing does not depend on which one a tool returns.
+COUNTRY_ALIASES = {
+    "egypt": ["eg", "egy", "مصر", "arab republic of egypt"],
+    "saudi arabia": ["sa", "ksa", "saudi", "kingdom of saudi arabia", "السعودية",
+                     "المملكة العربية السعودية"],
+    "united arab emirates": ["uae", "ae", "emirates", "الامارات", "الإمارات العربية المتحدة"],
+    "qatar": ["qa", "قطر"], "kuwait": ["kw", "الكويت"], "bahrain": ["bh", "البحرين"],
+    "oman": ["om", "سلطنة عمان"], "jordan": ["jo", "الاردن"], "lebanon": ["lb", "لبنان"],
+    "iraq": ["iq", "العراق"], "morocco": ["ma", "المغرب"], "tunisia": ["tn", "تونس"],
+    "algeria": ["dz", "الجزائر"], "turkey": ["tr", "turkiye", "türkiye"],
+    "united states": ["us", "usa", "united states of america"],
+    "united kingdom": ["uk", "gb", "great britain"], "germany": ["de", "deutschland"],
+    "france": ["fr"], "india": ["in"], "nigeria": ["ng"], "kenya": ["ke"],
+    "south africa": ["za"],
+}
+PERSON_ROLES = ("economic_buyer", "decision_maker", "champion",
+                "technical_evaluator", "user", "blocker")
+
+LABELS = {
+    "en": {
+        "title": "AI SDR daily report", "company": "Company", "progress": "Progress",
+        "tier": "Tier", "target": "Target today", "today": "Delivered today",
+        "goal": "Monthly goal", "month": "Delivered this month", "left": "Remaining",
+        "pace": "Pace", "hot": "Hot", "warm": "Warm", "days_left":
+        "Working days left this month (including today)", "funnel": "Today's funnel",
+        "sourced": "Companies sourced", "shortlisted": "Passed to enrichment",
+        "scored": "People scored", "nurture": "Nurture (recorded, not delivered)",
+        "held": "Held for the next run", "dropped": "Dropped, by reason",
+        "credits": "Credits", "used": "used", "balance": "left",
+        "distribution": "Distribution", "owner": "Owner", "none":
+        "No leads were delivered today.", "leads": "leads", "score": "Score",
+        "contact": "Contact", "signal": "Signal", "why": "Why now",
+        "opener": "Suggested opener", "task": "Task due", "source": "source",
+        "details": "Lead details", "unassigned": "Unassigned",
+        "pending": "(contact pending)", "not_synced": "not synced",
+        "on_track": "on track", "behind": "behind", "ahead": "ahead",
+        "not_work_day": "Not a working day: nothing was due.",
+        "queued": "qualified leads are queued and will be offered first on the next run.",
+    },
+    "ar": {
+        "title": "تقرير الـ AI SDR اليومي", "company": "الشركة", "progress": "التقدم",
+        "tier": "التصنيف", "target": "المطلوب النهاردة", "today": "اتسلّم النهاردة",
+        "goal": "هدف الشهر", "month": "اتسلّم الشهر ده", "left": "المتبقي",
+        "pace": "المعدل", "hot": "Hot", "warm": "Warm", "days_left":
+        "أيام الشغل المتبقية في الشهر (شاملة النهاردة)", "funnel": "مسار النهاردة",
+        "sourced": "شركات اتلقت", "shortlisted": "عدّت للـ Enrichment",
+        "scored": "أشخاص اتقيّموا", "nurture": "Nurture (متسجلين، ما اتسلّموش)",
+        "held": "متأجلين للـ Run الجاي", "dropped": "المستبعد، حسب السبب",
+        "credits": "الـ Credits", "used": "مستخدم", "balance": "متبقي",
+        "distribution": "التوزيع", "owner": "المسؤول", "none":
+        "مفيش Leads اتسلّمت النهاردة.", "leads": "Leads", "score": "الدرجة",
+        "contact": "التواصل", "signal": "الـ Signal", "why": "ليه دلوقتي",
+        "opener": "جملة افتتاحية مقترحة", "task": "ميعاد الـ Task", "source": "المصدر",
+        "details": "تفاصيل الـ Leads", "unassigned": "من غير مسؤول",
+        "pending": "(جهة الاتصال لسه)", "not_synced": "ما اتبعتش للـ CRM",
+        "on_track": "ماشي على الخطة", "behind": "متأخر", "ahead": "سابق الخطة",
+        "not_work_day": "مش يوم شغل: مفيش مطلوب.",
+        "queued": "Leads مؤهلة مستنية وهتتعرض الأول في الـ Run الجاي.",
+    },
 }
 
 
@@ -83,6 +177,12 @@ def load_json(path, what="file"):
         raise SdrError(f"{what} is not valid JSON ({path}): {exc}")
 
 
+def save_json(path, data):
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+
+
 def load_config(ws):
     cfg = load_json(ws_path(ws, "config.json"), "config.json")
     if not isinstance(cfg, dict):
@@ -100,11 +200,21 @@ def read_csv(path):
         ]
 
 
+def append_csv(path, fields, rows):
+    new_file = not os.path.exists(path) or os.path.getsize(path) == 0
+    with open(path, "a", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+        if new_file:
+            writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+
+
 def load_candidates(path):
     data = load_json(path, "input")
     if isinstance(data, dict):
         merged = []
-        for key in ("candidates", "leads", "deliver", "held", "nurture"):
+        for key in ("candidates", "leads", "enrich_these", "deliver", "held", "nurture"):
             if isinstance(data.get(key), list):
                 merged.extend(data[key])
         data = merged
@@ -116,12 +226,22 @@ def load_candidates(path):
     return data
 
 
-def emit(obj, out=None):
-    text = json.dumps(obj, ensure_ascii=False, indent=2)
+def emit(obj, out=None, brief=None):
+    """Print the result; with --out, save it and print only the summary."""
     if out:
-        with open(out, "w", encoding="utf-8") as fh:
-            fh.write(text + "\n")
-    print(text)
+        save_json(out, obj)
+        obj = dict(brief if brief is not None else {"summary": obj.get("summary")},
+                   written_to=out)
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def num(value):
+    """80.0 -> 80, 72.5 -> 72.5: scores read better without a trailing .0"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value
+    return int(number) if number == int(number) else round(number, 1)
 
 
 # --------------------------------------------------------------------------
@@ -171,6 +291,55 @@ def norm_linkedin(value):
     return text if text.startswith("linkedin.com/") else ""
 
 
+def norm_country(value):
+    text = fold_arabic(unicodedata.normalize("NFKC", str(value or "")).strip().lower())
+    text = re.sub(r"[.]", "", text)
+    for canonical, aliases in COUNTRY_ALIASES.items():
+        if text == canonical or text in [fold_arabic(a) for a in aliases]:
+            return canonical
+    return text
+
+
+def countable_phone(cand):
+    """A number that reaches this person, not the front desk."""
+    kind = str(cand.get("phone_type") or "").strip().lower()
+    return bool(str(cand.get("phone") or "").strip()) and kind not in SHARED_PHONE_TYPES
+
+
+def is_generic_mailbox(email):
+    local = norm_email(email).split("@")[0]
+    return bool(local) and re.sub(r"[^a-z-]", "", local) in GENERIC_MAILBOXES
+
+
+def email_state(cand):
+    """(email, state): verified, accept_all, unverified, generic, invalid, none."""
+    email = norm_email(cand.get("email"))
+    status = re.sub(r"[\s-]+", "_", str(cand.get("email_status") or "").strip().lower())
+    if not email:
+        return "", "none"
+    if status in INVALID_WORDS:
+        return "", "invalid"
+    if is_generic_mailbox(email):
+        return email, "generic"
+    if status in VERIFIED_WORDS:
+        return email, "verified"
+    if status in CATCH_ALL_WORDS:
+        return email, "accept_all"
+    return email, "unverified"
+
+
+def title_is_excluded(cfg, title):
+    """The keyword, when the job title contains one the ICP says to skip."""
+    words = [str(k).strip().lower() for k in
+             ((cfg.get("dmu") or {}).get("exclude_title_keywords") or []) if str(k).strip()]
+    text = " " + re.sub(r"[^\w]+", " ", fold_arabic(str(title or "").lower()), flags=re.UNICODE) + " "
+    for word in words:
+        needle = " " + re.sub(r"[^\w]+", " ", fold_arabic(word), flags=re.UNICODE).strip() + " "
+        if needle.strip() and needle in text:
+            return word
+    return ""
+
+
 def candidate_domain(cand):
     domain = norm_domain(cand.get("domain") or cand.get("website"))
     if not domain:
@@ -180,9 +349,19 @@ def candidate_domain(cand):
     return domain
 
 
+def account_key(record):
+    """One key per company: the domain when known, else the cleaned name."""
+    return candidate_domain(record) or norm_company(record.get("company"))
+
+
 def person_key(name, account):
     person = norm_company(name)
     return f"{person}@{account}" if person and account else ""
+
+
+def is_company_only(cand):
+    return not (str(cand.get("contact_name") or "").strip() or norm_email(cand.get("email"))
+                or norm_linkedin(cand.get("linkedin_url")))
 
 
 def lead_id(cand):
@@ -201,6 +380,23 @@ def lead_id(cand):
     else:
         key = "co:" + (domain or company)
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+
+
+def name_tokens(name):
+    text = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode()
+    return [t for t in re.split(r"[^a-z]+", text.lower()) if len(t) >= 3]
+
+
+def matches_mailbox(name, local):
+    """Could `local` (the part before @) be this person's own address?"""
+    tokens = name_tokens(name)
+    if not tokens:
+        return False
+    parts = [p for p in re.split(r"[^a-z]+", local.lower()) if p]
+    joined = "".join(parts)
+    first, last = tokens[0], tokens[-1]
+    return (any(p in tokens for p in parts if len(p) >= 3)
+            or joined in (first + last, last + first, first[0] + last, first + last[0]))
 
 
 # --------------------------------------------------------------------------
@@ -255,23 +451,24 @@ def month_work_days(cfg, day):
     return [d for d in days if is_work_day(cfg, d)]
 
 
+def add_work_days(cfg, day, count):
+    """The date `count` working days after `day` (0 = today, or the next working day)."""
+    current, remaining = day, int(count or 0)
+    for _ in range(400):
+        if is_work_day(cfg, current):
+            if remaining <= 0:
+                return current
+            remaining -= 1
+        current += dt.timedelta(days=1)
+    return day
+
+
 # --------------------------------------------------------------------------
-# Ledger and exclusions
+# Workspace state
 # --------------------------------------------------------------------------
 
 def load_ledger(ws):
     return read_csv(ws_path(ws, "ledger.csv"))
-
-
-def append_ledger(ws, rows):
-    path = ws_path(ws, "ledger.csv")
-    new_file = not os.path.exists(path) or os.path.getsize(path) == 0
-    with open(path, "a", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=LEDGER_FIELDS, extrasaction="ignore")
-        if new_file:
-            writer.writeheader()
-        for row in rows:
-            writer.writerow(row)
 
 
 def load_backlog(ws):
@@ -282,15 +479,39 @@ def load_backlog(ws):
     return data if isinstance(data, list) else []
 
 
-def save_backlog(ws, items):
-    with open(ws_path(ws, "backlog.json"), "w", encoding="utf-8") as fh:
-        json.dump(items, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
+def load_state(ws, name):
+    path = ws_path(ws, name)
+    if not os.path.exists(path):
+        return {}
+    data = load_json(path, name)
+    return data if isinstance(data, dict) else {}
 
 
 def month_rows(ledger, day):
     prefix = day.strftime("%Y-%m")
     return [r for r in ledger if r.get("date", "").startswith(prefix)]
+
+
+def has_crm(cfg):
+    return str((cfg.get("crm") or {}).get("system") or "").strip().lower() not in (
+        "", "none", "no", "sheet", "spreadsheet", "csv")
+
+
+def reason_code(reason):
+    return str(reason).split(":")[0].strip()
+
+
+DISQUALIFIERS = ("anti_icp", "failed_must_have", "excluded_title", "role_not_delivered",
+                 "cannot_reach_warm")
+
+
+def drop_code(reason):
+    """Short label for a drop reason, used in summaries and the report."""
+    reason = str(reason or "")
+    if reason.startswith("disqualified: "):
+        flags = [f.split(":")[0] for f in reason[len("disqualified: "):].split("; ")]
+        return next((f for f in flags if f in DISQUALIFIERS), flags[0] if flags else "disqualified")
+    return reason_code(reason)
 
 
 # --------------------------------------------------------------------------
@@ -304,7 +525,11 @@ def compute_quota(cfg, ledger, day):
     work_days = month_work_days(cfg, day)
     working_today = is_work_day(cfg, day)
     days_left = [d for d in work_days if d >= day]
-    elapsed = len([d for d in work_days if d < day])
+    # A run that starts mid-month owes only the rest of that month's share.
+    start = parse_date((cfg.get("goals") or {}).get("start_date"))
+    prorated = bool(start and (start.year, start.month) == (day.year, day.month))
+    active = [d for d in work_days if d >= start] if prorated else work_days
+    elapsed = len([d for d in active if d < day])
     this_month = month_rows(ledger, day)
 
     out = {
@@ -315,13 +540,14 @@ def compute_quota(cfg, ledger, day):
         "tiers": {},
     }
     for tier in DELIVERED_TIERS:
-        goal = int(goals.get(tier) or 0)
+        full_goal = int(goals.get(tier) or 0)
+        goal = math.ceil(full_goal * len(active) / len(work_days)) if prorated and work_days else full_goal
         delivered = len([r for r in this_month if r.get("tier") == tier])
         delivered_today = len([r for r in this_month
                                if r.get("tier") == tier and r.get("date") == day.isoformat()])
         remaining = max(0, goal - delivered)
-        base = goal / len(work_days) if work_days else 0.0
-        if not working_today or not days_left:
+        base = full_goal / len(work_days) if work_days else 0.0
+        if not working_today or not days_left or (prorated and day < start):
             target = 0
         else:
             even = math.ceil((remaining + delivered_today) / len(days_left))
@@ -340,11 +566,15 @@ def compute_quota(cfg, ledger, day):
             "delivered_today": delivered_today,
             "remaining": remaining,
             "target_today": target,
+            "expected_by_now": round(expected, 1),
             "pace": pace,
         }
     total = sum(t["target_today"] for t in out["tiers"].values())
     out["target_today_total"] = total
     out["candidates_to_source"] = math.ceil(total * sourcing)
+    if prorated:
+        out["note"] = (f"First month: goals are prorated from goals.start_date "
+                       f"({start.isoformat()}), {len(active)} of {len(work_days)} working days.")
     if not working_today:
         out["note"] = "Not a working day in locale.work_days/holidays; nothing is due."
     return out
@@ -355,45 +585,124 @@ def compute_quota(cfg, ledger, day):
 # --------------------------------------------------------------------------
 
 def build_exclusion_index(ws):
-    by_email, by_domain, by_name = {}, {}, {}
+    """Company-level and person-level exclusions.
+
+    client, open_deal, competitor and partner rows always exclude the whole
+    company. A dnc row excludes the company only when it names no person
+    (no email, contact_name or linkedin_url); otherwise it excludes that
+    person alone.
+    """
+    index = {"email": {}, "domain": {}, "name": {}, "linkedin": {}, "person": {},
+             "dnc_locals": {}, "dnc_accounts": set(), "name_only": {}}
     for row in read_csv(ws_path(ws, "exclusions.csv")):
         kind = row.get("type") or "excluded"
         email = norm_email(row.get("email"))
-        domain = norm_domain(row.get("domain"))
+        domain = norm_domain(row.get("domain")) or (
+            norm_domain(email) if email and norm_domain(email) not in FREE_MAIL else "")
         name = norm_company(row.get("company"))
+        linkedin = norm_linkedin(row.get("linkedin_url"))
+        person = str(row.get("contact_name") or "").strip()
+        person_level = kind == "dnc" and (email or linkedin or person)
         if email:
-            by_email[email] = kind
-        if domain and domain not in FREE_MAIL:
-            by_domain[domain] = kind
-        if name:
-            by_name[name] = kind
-    return by_email, by_domain, by_name
+            index["email"][email] = kind
+        if linkedin:
+            index["linkedin"][linkedin] = kind
+        if person:
+            for account in (domain, name):
+                key = person_key(person, account)
+                if key:
+                    index["person"][key] = kind
+        if person_level:
+            for account in (domain, name):
+                if account:
+                    index["dnc_accounts"].add(account)
+            if email and domain:
+                index["dnc_locals"].setdefault(domain, []).append(email.split("@")[0])
+        else:
+            if norm_domain(row.get("domain")) and norm_domain(row.get("domain")) not in FREE_MAIL:
+                index["domain"][norm_domain(row.get("domain"))] = kind
+            if name:
+                index["name"][name] = kind
+                if not norm_domain(row.get("domain")):
+                    index["name_only"][name] = kind
+    return index
+
+
+def exclusion_reason(index, cand):
+    email = norm_email(cand.get("email"))
+    linkedin = norm_linkedin(cand.get("linkedin_url"))
+    domain = candidate_domain(cand)
+    name = norm_company(cand.get("company"))
+    if email and email in index["email"]:
+        return f"excluded_{index['email'][email]}: email is on the exclusion list"
+    if linkedin and linkedin in index["linkedin"]:
+        return f"excluded_{index['linkedin'][linkedin]}: LinkedIn profile is on the exclusion list"
+    for account in (domain, name):
+        key = person_key(cand.get("contact_name"), account)
+        if key and key in index["person"]:
+            return f"excluded_{index['person'][key]}: this person is on the exclusion list"
+    if domain and domain in index["domain"]:
+        return f"excluded_{index['domain'][domain]}: domain is on the exclusion list"
+    if name and name in index["name"]:
+        return f"excluded_{index['name'][name]}: company is on the exclusion list"
+    if name:
+        # A row with no domain can only be matched by name, so match its longer
+        # and shorter forms too ("Bayzat" and "Bayzat Technologies").
+        tokens = name.split()
+        for listed, kind in index["name_only"].items():
+            other = listed.split()
+            short, long_ = (other, tokens) if len(other) <= len(tokens) else (tokens, other)
+            if short != long_ and long_[:len(short)] == short and len("".join(short)) >= 5:
+                return (f"excluded_{kind}_probable: name matches '{listed}' on the exclusion list, "
+                        "which has no domain; add the domain there if this is a different company")
+    if not email and domain in index["dnc_locals"]:
+        for local in index["dnc_locals"][domain]:
+            if matches_mailbox(cand.get("contact_name"), local):
+                return (f"excluded_dnc_probable: name matches the do-not-contact address "
+                        f"{local}@{domain}; do not reveal or deliver without a human check")
+    return None
+
+
+def new_signal_since(cand, since):
+    """A sourced, dated signal newer than `since` reopens a company."""
+    for sig in cand.get("signals") or []:
+        if isinstance(sig, dict) and str(sig.get("source_url") or "").strip():
+            when = parse_date(sig.get("date"))
+            if when and (since is None or when > since):
+                return True
+    return False
 
 
 def dedupe(cfg, ws, candidates, day):
     rules = cfg.get("dedupe") or {}
-    max_per_account = int(rules.get("max_contacts_per_account") or 3)
+    max_per_account = int(rules.get("max_contacts_per_account") or 2)
     cooldown = int(rules.get("account_cooldown_days") or 90)
     recheck = int(rules.get("nurture_recheck_days") or 30)
-    by_email, by_domain, by_name = build_exclusion_index(ws)
+    index = build_exclusion_index(ws)
+    seen_cache = load_state(ws, "seen.json")
 
     delivered_ids, recent_nurture, account_counts = set(), set(), {}
-    delivered_contacts = set()
+    delivered_contacts, last_delivery, nurture_accounts, known = set(), {}, {}, {}
     for row in load_ledger(ws):
         row_day = parse_date(row.get("date"))
         age = (day - row_day).days if row_day else 0
         tier = row.get("tier")
+        account = norm_domain(row.get("domain")) or norm_company(row.get("company"))
         if tier in DELIVERED_TIERS:
             delivered_ids.add(row.get("lead_id"))
-            account = norm_domain(row.get("domain")) or norm_company(row.get("company"))
             for key in (norm_email(row.get("email")), norm_linkedin(row.get("linkedin_url")),
                         person_key(row.get("contact_name"), account)):
                 if key:
                     delivered_contacts.add(key)
             if account and age <= cooldown:
                 account_counts[account] = account_counts.get(account, 0) + 1
+                known.setdefault(account, []).append(row.get("contact_name") or row.get("email"))
+                if row_day and (account not in last_delivery or row_day > last_delivery[account]):
+                    last_delivery[account] = row_day
         elif tier == "nurture" and age <= recheck:
             recent_nurture.add(row.get("lead_id"))
+            if account and row_day:
+                nurture_accounts[account] = row_day
 
     kept, dropped, seen = [], [], set()
     for cand in candidates:
@@ -404,15 +713,13 @@ def dedupe(cfg, ws, candidates, day):
         domain = candidate_domain(cand)
         name = norm_company(cand.get("company"))
         account = domain or name
-        reason = None
-        if not account and not email and not linkedin:
+        company_only = is_company_only(cand)
+        remembered = seen_cache.get(account) if company_only and account else None
+        reason = exclusion_reason(index, cand)
+        if reason:
+            pass
+        elif not account and not email and not linkedin:
             reason = "no_identity: needs a company, domain, email or LinkedIn URL"
-        elif email and email in by_email:
-            reason = f"excluded_{by_email[email]}: email is on the exclusion list"
-        elif domain and domain in by_domain:
-            reason = f"excluded_{by_domain[domain]}: domain is on the exclusion list"
-        elif name and name in by_name:
-            reason = f"excluded_{by_name[name]}: company is on the exclusion list"
         elif (cand["lead_id"] in delivered_ids or email in delivered_contacts
               or linkedin in delivered_contacts
               or person_key(cand.get("contact_name"), account) in delivered_contacts):
@@ -424,15 +731,38 @@ def dedupe(cfg, ws, candidates, day):
         elif account and account_counts.get(account, 0) >= max_per_account:
             reason = (f"account_cap: {max_per_account} contacts already delivered "
                       f"for this company in the last {cooldown} days")
+        elif company_only and account in last_delivery \
+                and not new_signal_since(cand, last_delivery[account]):
+            reason = (f"account_in_cooldown: {account_counts.get(account, 0)} contact(s) delivered, "
+                      f"last on {last_delivery[account].isoformat()}; reopened only by a newer sourced signal")
+        elif company_only and account in nurture_accounts \
+                and not new_signal_since(cand, nurture_accounts[account]):
+            reason = (f"recently_evaluated: scored below warm on "
+                      f"{nurture_accounts[account].isoformat()}; rechecked after {recheck} days "
+                      "or on a newer sourced signal")
+        elif remembered and parse_date(remembered.get("until")) and day <= parse_date(remembered["until"]) \
+                and remembered.get("date") != day.isoformat() \
+                and not new_signal_since(cand, parse_date(remembered.get("date"))):
+            reason = (f"recently_rejected: {remembered.get('reason')} "
+                      f"(on {remembered.get('date')}, rechecked after {remembered.get('until')})")
         if reason:
             dropped.append({"lead_id": cand["lead_id"], "company": cand.get("company"),
                             "contact_name": cand.get("contact_name"), "reason": reason})
             continue
         seen.add(cand["lead_id"])
-        if account:
+        if account and not company_only:
             account_counts[account] = account_counts.get(account, 0) + 1
         if domain and not cand.get("domain"):
             cand["domain"] = domain
+        notes = []
+        if account in index["dnc_accounts"]:
+            notes.append("account_has_do_not_contact_person")
+        if account in known:
+            cand["already_delivered_here"] = known[account]
+            cand["contact_slots_left"] = max(0, max_per_account - len(known[account]))
+            notes.append("account_reopened_by_new_signal")
+        if notes:
+            cand["account_notes"] = notes
         kept.append(cand)
     return kept, dropped
 
@@ -447,7 +777,7 @@ def score_candidate(cfg, cand, day, stage="full"):
     timing_cfg = scoring.get("timing") or {}
     reach_cfg = scoring.get("reach") or {}
     tiers = scoring.get("tiers") or {}
-    flags = []
+    flags = list(cand.get("account_notes") or [])
 
     # Fit: how closely the company matches the ICP.
     criteria = fit_cfg.get("criteria") or []
@@ -487,6 +817,9 @@ def score_candidate(cfg, cand, day, stage="full"):
         elif not sig_day:
             flags.append(f"signal_without_date_ignored:{kind}")
             continue
+        elif (sig_day - day).days > 1:
+            flags.append(f"signal_dated_in_future_ignored:{kind}")
+            continue
         else:
             age = max(0, (day - sig_day).days)
             if age > int(window):
@@ -504,18 +837,23 @@ def score_candidate(cfg, cand, day, stage="full"):
     # Reach: can a rep actually get hold of this person?
     reach_points_cfg = reach_cfg.get("points") or {}
     reach_max = float(reach_cfg.get("max") or 20)
-    status = str(cand.get("email_status") or "").strip().lower()
-    has_email = bool(norm_email(cand.get("email")))
-    has_phone = bool(str(cand.get("phone") or "").strip())
+    email, state = email_state(cand)
+    has_phone = countable_phone(cand)
+    has_linkedin = bool(norm_linkedin(cand.get("linkedin_url")))
+    if str(cand.get("phone") or "").strip() and not has_phone:
+        flags.append("switchboard_phone_not_counted")
+    if state == "generic":
+        flags.append("generic_mailbox_not_counted_as_verified")  # info@ is not this person
+    elif state == "invalid":
+        flags.append("invalid_email_ignored")
     reach = 0.0
-    if has_email:
-        key = {"verified": "email_verified", "valid": "email_verified",
-               "accept_all": "email_accept_all", "catch_all": "email_accept_all",
-               }.get(status, "email_unverified")
+    if email:
+        key = {"verified": "email_verified", "accept_all": "email_accept_all"}.get(
+            state, "email_unverified")
         reach += float(reach_points_cfg.get(key) or 0)
     if has_phone:
         reach += float(reach_points_cfg.get("phone") or 0)
-    if norm_linkedin(cand.get("linkedin_url")):
+    if has_linkedin:
         reach += float(reach_points_cfg.get("linkedin") or 0)
     reach_points = round(min(reach_max, reach), 1)
 
@@ -526,11 +864,15 @@ def score_candidate(cfg, cand, day, stage="full"):
 
     hot = tiers.get("hot") or {}
     warm = tiers.get("warm") or {}
-    verified = has_email and status in ("verified", "valid")
-    catch_all_ok = bool(hot.get("accept_catch_all")) and has_email and status in ("accept_all", "catch_all")
-    reachable = verified or catch_all_ok or has_phone
-    roles = [str(r).lower() for r in (hot.get("roles") or [])]
-    role_ok = not roles or str(cand.get("dmu_role") or "").lower() in roles
+    hot_min = float(hot.get("min_score") or 75)
+    warm_min = float(warm.get("min_score") or 50)
+    reachable = (state == "verified" or has_phone
+                 or (bool(hot.get("accept_catch_all")) and state == "accept_all"))
+    role = str(cand.get("dmu_role") or "").strip().lower()
+    hot_roles = [str(r).lower() for r in (hot.get("roles") or [])]
+    deliverable = [str(r).lower() for r in
+                   ((cfg.get("dmu") or {}).get("deliverable_roles") or [])]
+    bad_title = title_is_excluded(cfg, cand.get("title"))
 
     if anti:
         tier = "disqualified"
@@ -538,39 +880,50 @@ def score_candidate(cfg, cand, day, stage="full"):
     elif failed_must:
         tier = "disqualified"
         flags.append("failed_must_have:" + ",".join(failed_must))
+    elif bad_title:
+        tier = "disqualified"
+        flags.append("excluded_title:" + bad_title)
     elif stage == "fit":
         tier = "shortlist"
+        if score + reach_max < warm_min:
+            tier = "disqualified"
+            flags.append(f"cannot_reach_warm:best_possible_{num(score + reach_max)}_of_{num(warm_min)}")
+    elif deliverable and role and role not in deliverable:
+        tier = "disqualified"
+        flags.append("role_not_delivered:" + role)
     else:
         hot_blockers = []
-        if score < float(hot.get("min_score") or 75):
-            hot_blockers.append("score")
+        if score < hot_min:
+            hot_blockers.append(f"score_{num(score)}_of_{num(hot_min)}")
         if hot.get("requires_fresh_signal", True) and not fresh:
             hot_blockers.append("no_fresh_signal")
         if hot.get("requires_reachable", True) and not reachable:
             hot_blockers.append("no_verified_contact")
-        if not role_ok:
+        if hot_roles and role not in hot_roles:
             hot_blockers.append("not_a_decision_role")
         if unknown_must:
             hot_blockers.append("unverified_must_have")
         if not hot_blockers:
             tier = "hot"
-        elif score >= float(warm.get("min_score") or 50) and (has_email or has_phone or norm_linkedin(cand.get("linkedin_url"))):
+        elif score >= warm_min and (email or has_phone or has_linkedin):
             tier = "warm"
-            if hot_blockers != ["score"]:
-                flags.append("not_hot_because:" + ",".join(hot_blockers))
+            flags += ["not_hot_because:" + b for b in hot_blockers]
         else:
             tier = "nurture"
     if unknown_must:
         flags.append("unknown_must_have:" + ",".join(unknown_must))
 
     result = dict(cand)
+    result.pop("account_notes", None)
     result.update({
-        "score": score,
+        "score": num(score),
         "tier": tier,
-        "breakdown": {"fit": fit_points, "timing": timing_points,
-                      "reach": 0.0 if stage == "fit" else reach_points},
+        "breakdown": {"fit": num(fit_points), "timing": num(timing_points),
+                      "reach": 0 if stage == "fit" else num(reach_points)},
         "flags": flags,
     })
+    if state in ("verified", "accept_all", "unverified") and email:
+        result["email_status"] = state
     if top:
         result["top_signal"] = top[1].get("type")
         result["signal_date"] = top[1].get("date") or ""
@@ -585,11 +938,12 @@ def score_candidate(cfg, cand, day, stage="full"):
 def rep_matches(rep, lead):
     seg = rep.get("segments") or {}
 
-    def ok(key, value):
-        wanted = [str(x).strip().lower() for x in (seg.get(key) or []) if str(x).strip()]
-        return not wanted or str(value or "").strip().lower() in wanted
+    def ok(key, value, norm=lambda v: str(v or "").strip().lower()):
+        wanted = [norm(x) for x in (seg.get(key) or []) if str(x).strip()]
+        return not wanted or norm(value) in wanted
 
-    return (ok("countries", lead.get("country")) and ok("industries", lead.get("industry"))
+    country = lead.get("routing_country") or lead.get("country")
+    return (ok("countries", country, norm_country) and ok("industries", lead.get("industry"))
             and ok("tiers", lead.get("tier")))
 
 
@@ -598,6 +952,7 @@ def assign(cfg, ledger, leads, day):
     routing = cfg.get("routing") or {}
     fallback = routing.get("fallback_owner") or ""
     keep_owner = routing.get("keep_account_owner", True)
+    due_days = (cfg.get("crm") or {}).get("task_due_days") or {}
 
     month = month_rows(ledger, day)
     load = {}       # (owner, tier) -> delivered this month
@@ -617,7 +972,7 @@ def assign(cfg, ledger, leads, day):
     names = {r["name"] for r in team}
     order = sorted(leads, key=lambda l: (l.get("tier") != "hot", -float(l.get("score") or 0)))
     for lead in order:
-        account = candidate_domain(lead) or norm_company(lead.get("company"))
+        account = account_key(lead)
         owner, why = None, ""
         if keep_owner and account_owner.get(account) in names:
             owner, why = account_owner[account], "same account as an earlier lead"
@@ -639,6 +994,7 @@ def assign(cfg, ledger, leads, day):
                 owner, why = "", "unassigned: no eligible rep and no routing.fallback_owner"
         lead["owner"] = owner
         lead["owner_reason"] = why
+        lead["task_due"] = add_work_days(cfg, day, due_days.get(lead.get("tier"), 0)).isoformat()
         if owner:
             rep_cfg = next((r for r in team if r["name"] == owner), {})
             lead["owner_crm_id"] = rep_cfg.get("crm_owner_id", "")
@@ -665,8 +1021,12 @@ def cmd_init(args):
         else:
             shutil.copyfile(os.path.join(TEMPLATES, name), target)
             created.append(name)
+    if not os.path.exists(ws_path(args.workspace, "backlog.json")):
+        save_json(ws_path(args.workspace, "backlog.json"), [])
+        created.append("backlog.json")
     emit({"workspace": os.path.abspath(args.workspace), "created": created,
-          "already_present": kept})
+          "already_present": kept,
+          "next": "Record this folder in storage.workspace_location and tell the user where it is."})
 
 
 def cmd_validate(args):
@@ -692,7 +1052,8 @@ def cmd_validate(args):
             work_day_set(cfg)
         except SdrError as exc:
             errors.append(str(exc))
-        criteria = ((cfg.get("scoring") or {}).get("fit") or {}).get("criteria") or []
+        scoring = cfg.get("scoring") or {}
+        criteria = (scoring.get("fit") or {}).get("criteria") or []
         if not criteria:
             errors.append("scoring.fit.criteria is empty: the ICP has not been turned into scoring rules")
         ids = [c.get("id") for c in criteria]
@@ -700,31 +1061,88 @@ def cmd_validate(args):
             errors.append("scoring.fit.criteria has duplicate ids")
         if not any(c.get("must_have") for c in criteria):
             warnings.append("no must_have fit criteria: nothing can be disqualified on fit")
-        if not ((cfg.get("scoring") or {}).get("timing") or {}).get("signals"):
+        if not (scoring.get("timing") or {}).get("signals"):
             errors.append("scoring.timing.signals is empty: no trigger events or intent signals are scored")
-        tiers = (cfg.get("scoring") or {}).get("tiers") or {}
+        tiers = scoring.get("tiers") or {}
         hot_min = float((tiers.get("hot") or {}).get("min_score") or 0)
         warm_min = float((tiers.get("warm") or {}).get("min_score") or 0)
         if hot_min <= warm_min:
             errors.append("scoring.tiers.hot.min_score must be higher than warm.min_score")
+        maximum = sum(float((scoring.get(k) or {}).get("max") or 0) for k in ("fit", "timing", "reach"))
+        if maximum and hot_min > maximum:
+            errors.append(f"scoring.tiers.hot.min_score ({num(hot_min)}) is above the maximum "
+                          f"possible score ({num(maximum)}): nothing can be Hot")
+        hot_roles = [str(r).lower() for r in ((tiers.get("hot") or {}).get("roles") or [])]
+        deliverable = [str(r).lower() for r in ((cfg.get("dmu") or {}).get("deliverable_roles") or [])]
+        unknown_roles = sorted(set(hot_roles + deliverable) - set(PERSON_ROLES))
+        if unknown_roles:
+            warnings.append(f"unknown DMU roles {unknown_roles}: use {list(PERSON_ROLES)}")
+        if deliverable and set(hot_roles) - set(deliverable):
+            warnings.append("scoring.tiers.hot.roles lists roles that dmu.deliverable_roles does not: "
+                            "those people will never be delivered")
         team = [r for r in (cfg.get("team") or []) if r.get("active", True) and r.get("name")]
         if not team:
             warnings.append("team is empty: leads will be unassigned")
-        if not (cfg.get("crm") or {}).get("system"):
-            warnings.append("crm.system is empty: leads will only be written to the ledger")
+        elif (cfg.get("routing") or {}).get("fallback_owner") and \
+                (cfg["routing"]["fallback_owner"] not in {r["name"] for r in team}):
+            warnings.append("routing.fallback_owner is not an active team member")
+        if not has_crm(cfg):
+            warnings.append("crm.system is empty: delivered leads go to lead-sheet.csv in the "
+                            "workspace instead of a CRM")
+        tools = cfg.get("tools") or {}
+        if not any(tools.get(k) for k in ("company_search", "contact_search", "signals")):
+            warnings.append("tools has no company_search, contact_search or signals source: "
+                            "a daily run has nowhere to look")
+        budget = cfg.get("budget") or {}
+        if any(tools.get(k) for k in ("contact_search", "email_finder", "verifier")) and not (
+                budget.get("daily_credit_caps") or budget.get("stop_when_remaining_below")):
+            warnings.append("budget has no daily_credit_caps or stop_when_remaining_below: "
+                            "nothing limits credit spend in an unattended run")
         if not (cfg.get("locale") or {}).get("timezone"):
             warnings.append("locale.timezone is empty: 'today' will be computed in UTC")
         if not (cfg.get("storage") or {}).get("workspace_location"):
             warnings.append("storage.workspace_location is empty: a scheduled run will not know where this workspace lives")
+    texts = {}
     for name in ("company-profile.md", "icp.md"):
         path = ws_path(ws, name)
         if os.path.exists(path):
             with open(path, encoding="utf-8") as fh:
-                if "TODO" in fh.read():
-                    warnings.append(f"{name} still contains TODO placeholders")
-    if os.path.exists(ws_path(ws, "exclusions.csv")) and not read_csv(ws_path(ws, "exclusions.csv")):
+                texts[name] = fh.read()
+            if "TODO" in texts[name]:
+                warnings.append(f"{name} still contains TODO placeholders")
+    if cfg and "icp.md" in texts:
+        scoring = cfg.get("scoring") or {}
+        ids = [c.get("id") for c in (scoring.get("fit") or {}).get("criteria") or []] + \
+            list((scoring.get("timing") or {}).get("signals") or {})
+        missing = [i for i in ids if i and str(i) not in texts["icp.md"]]
+        if missing:
+            warnings.append(f"ids scored in config.json but not explained in icp.md: {missing}")
+    rows = read_csv(ws_path(ws, "exclusions.csv"))
+    if os.path.exists(ws_path(ws, "exclusions.csv")) and not rows:
         warnings.append("exclusions.csv is empty: existing clients are not protected from being prospected")
-    emit({"ok": not errors, "errors": errors, "warnings": warnings})
+    no_domain = [r.get("company") for r in rows if r.get("company") and not r.get("domain")
+                 and not r.get("email")]
+    if no_domain:
+        warnings.append(f"{len(no_domain)} exclusion row(s) have a company name but no domain "
+                        f"(e.g. {no_domain[0]}): they match by name only; add the domain, and a "
+                        "row for each Arabic or trading name")
+
+    # Setup progress: a workspace can be valid and still never have run a pilot.
+    steps = (cfg.get("setup") or {}).get("steps") if cfg else None
+    incomplete = [s for s in SETUP_STEPS if not steps.get(s)] if isinstance(steps, dict) else []
+    blocking = [s for s in incomplete if s != "schedule"]
+    ready = not errors and not blocking
+    out = {"ok": not errors, "ready_for_daily_run": ready, "errors": errors, "warnings": warnings}
+    if incomplete:
+        out["setup_incomplete"] = incomplete
+        out["open_items"] = (cfg.get("setup") or {}).get("open_items") or []
+    if errors:
+        out["next"] = "Fix the errors, then run validate again."
+    elif blocking:
+        out["next"] = f"Resume Setup at step: {blocking[0]}. Do not start a daily run yet."
+    elif incomplete:
+        out["next"] = "Ready to run by hand. The daily schedule is not set up yet."
+    emit(out)
     return 0 if not errors else 1
 
 
@@ -733,28 +1151,66 @@ def cmd_quota(args):
     emit(compute_quota(cfg, load_ledger(args.workspace), today_for(cfg, args.date)))
 
 
+def run_log(ws, day):
+    runs = load_state(ws, "runs.json")
+    return runs, runs.setdefault(day.isoformat(), {})
+
+
 def cmd_shortlist(args):
     """Rank raw candidates before any credits are spent on contact reveals."""
     cfg = load_config(args.workspace)
+    ws = args.workspace
     day = today_for(cfg, args.date)
+    rules = cfg.get("dedupe") or {}
     raw = load_candidates(args.input)
-    kept, dropped = dedupe(cfg, args.workspace, raw, day)
+    kept, dropped = dedupe(cfg, ws, raw, day)
     scored = [score_candidate(cfg, c, day, stage="fit") for c in kept]
     good = [c for c in scored if c["tier"] != "disqualified"]
+
+    # Remember rejected companies so they are not researched again tomorrow.
+    seen = load_state(ws, "seen.json")
     for cand in scored:
-        if cand["tier"] == "disqualified":
-            dropped.append({"lead_id": cand["lead_id"], "company": cand.get("company"),
-                            "contact_name": cand.get("contact_name"),
-                            "reason": "disqualified: " + "; ".join(cand["flags"])})
-    good.sort(key=lambda c: -c["score"])
+        if cand["tier"] != "disqualified":
+            continue
+        reason = "; ".join(cand["flags"])
+        dropped.append({"lead_id": cand["lead_id"], "company": cand.get("company"),
+                        "contact_name": cand.get("contact_name"),
+                        "reason": "disqualified: " + reason})
+        account = account_key(cand)
+        if account and is_company_only(cand):
+            soft = any(f.startswith("cannot_reach_warm") for f in cand["flags"])
+            days = int(rules.get("nurture_recheck_days") or 30) if soft else \
+                int(rules.get("disqualified_recheck_days") or 180)
+            seen[account] = {"date": day.isoformat(), "reason": reason,
+                             "until": (day + dt.timedelta(days=days)).isoformat()}
+    save_json(ws_path(ws, "seen.json"), seen)
+
+    good.sort(key=lambda c: -float(c["score"]))
     limit = args.limit if args.limit and args.limit > 0 else len(good)
+    summary = {"input": len(raw), "to_enrich": len(good[:limit]),
+               "not_needed_today": len(good[limit:]), "dropped": len(dropped)}
+    reasons = {}
+    for item in dropped:
+        code = drop_code(item["reason"])
+        reasons[code] = reasons.get(code, 0) + 1
+    summary["drop_reasons"] = reasons
+
+    runs, log = run_log(ws, day)
+    sourced = set(log.get("sourced_ids") or []) | {c["lead_id"] for c in kept} | \
+        {d["lead_id"] for d in dropped}
+    stage = log.setdefault("shortlist_dropped", {})
+    for item in dropped:
+        stage[item["lead_id"]] = drop_code(item["reason"])
+    log["sourced_ids"] = sorted(sourced)
+    log["shortlisted_ids"] = sorted(set(log.get("shortlisted_ids") or [])
+                                    | {c["lead_id"] for c in good[:limit]})
+    save_json(ws_path(ws, "runs.json"), runs)
+
     emit({"date": day.isoformat(), "enrich_these": good[:limit],
           "not_needed_today": [{"lead_id": c["lead_id"], "company": c.get("company"),
                                 "score": c["score"]} for c in good[limit:]],
-          "dropped": dropped,
-          "summary": {"input": len(raw), "to_enrich": len(good[:limit]),
-                      "not_needed_today": len(good[limit:]), "dropped": len(dropped)}},
-         args.out)
+          "dropped": dropped, "summary": summary},
+         args.out, {"summary": summary, "dropped": dropped})
 
 
 def cmd_pipeline(args):
@@ -777,8 +1233,8 @@ def cmd_pipeline(args):
             dropped.append({"lead_id": cand["lead_id"], "company": cand.get("company"),
                             "contact_name": cand.get("contact_name"),
                             "reason": "disqualified: " + "; ".join(cand["flags"])})
-    hot = sorted([c for c in scored if c["tier"] == "hot"], key=lambda c: -c["score"])
-    warm = sorted([c for c in scored if c["tier"] == "warm"], key=lambda c: -c["score"])
+    hot = sorted([c for c in scored if c["tier"] == "hot"], key=lambda c: -float(c["score"]))
+    warm = sorted([c for c in scored if c["tier"] == "warm"], key=lambda c: -float(c["score"]))
     nurture = [c for c in scored if c["tier"] == "nurture"]
 
     hot_target = quota["tiers"]["hot"]["target_today"]
@@ -792,24 +1248,120 @@ def cmd_pipeline(args):
         held = warm[warm_target:]
     deliver = assign(cfg, ledger, deliver, day)
     for lead in deliver:
-        lead.setdefault("crm_status", "pending")
-    emit({
-        "date": day.isoformat(),
-        "backlog_merged": not args.no_backlog,
-        "quota": quota,
-        "deliver": deliver,
-        "held": held,
-        "nurture": nurture,
-        "dropped": dropped,
-        "summary": {
-            "input": len(candidates), "from_backlog": backlog_used,
-            "hot": len(hot), "warm_delivered": len(deliver) - len(hot),
-            "warm_held": len(held), "nurture": len(nurture), "dropped": len(dropped),
-            "hot_target": hot_target, "warm_target": warm_target,
-            "hot_shortfall": max(0, hot_target - len(hot)),
-            "warm_shortfall": max(0, warm_target - (len(deliver) - len(hot))),
-        },
-    }, args.out)
+        lead.setdefault("crm_status", "pending" if has_crm(cfg) else "no_crm")
+    reasons = {}
+    for item in dropped:
+        code = drop_code(item["reason"])
+        reasons[code] = reasons.get(code, 0) + 1
+    summary = {
+        "input": len(candidates), "from_backlog": backlog_used,
+        "hot": len(hot), "warm_delivered": len(deliver) - len(hot),
+        "warm_held": len(held), "nurture": len(nurture), "dropped": len(dropped),
+        "drop_reasons": reasons,
+        "hot_target": hot_target, "warm_target": warm_target,
+        "hot_shortfall": max(0, hot_target - len(hot)),
+        "warm_shortfall": max(0, warm_target - (len(deliver) - len(hot))),
+    }
+    brief = {"summary": summary,
+             "deliver": [{"lead_id": l["lead_id"], "contact_name": l.get("contact_name"),
+                          "company": l.get("company"), "tier": l["tier"], "score": l["score"],
+                          "owner": l.get("owner"), "flags": l["flags"]} for l in deliver],
+             "dropped": dropped,
+             "next": "Write why_now, opener and handoff_note on each lead in the file, then run audit."}
+    emit({"date": day.isoformat(), "backlog_merged": not args.no_backlog, "quota": quota,
+          "deliver": deliver, "held": held, "nurture": nurture, "dropped": dropped,
+          "summary": summary}, args.out, brief)
+
+
+def audit_lead(cfg, lead, day):
+    """Problems a rep would notice. Errors must be fixed before delivery."""
+    errors, warnings = [], []
+    email = norm_email(lead.get("email"))
+    raw_email = str(lead.get("email") or "").strip()
+    domain = norm_domain(lead.get("domain") or lead.get("website"))
+    mail_domain = email.split("@")[-1] if email else ""
+    sources = lead.get("sources") or []
+    tier = lead.get("tier")
+
+    if not str(lead.get("contact_name") or "").strip():
+        errors.append("no contact name: a rep cannot act on a company alone")
+    elif norm_company(lead.get("contact_name")) in PLACEHOLDER_NAMES:
+        errors.append("contact name looks like a placeholder")
+    if raw_email and not email:
+        errors.append(f"email is not a valid address: {raw_email}")
+    if mail_domain in PLACEHOLDER_DOMAINS or domain in PLACEHOLDER_DOMAINS:
+        errors.append("placeholder domain: this record looks invented")
+    if not (email or str(lead.get("phone") or "").strip() or norm_linkedin(lead.get("linkedin_url"))):
+        errors.append("no contact route (email, phone or LinkedIn URL)")
+    if not sources:
+        errors.append("no sources listed: every field must be traceable to a tool or page")
+    if len(" ".join(str(lead.get("why_now") or "").split())) < 25:
+        errors.append("why_now is missing or too thin to be useful to a rep")
+
+    fresh = score_candidate(cfg, lead, day)
+    order = {"disqualified": 0, "nurture": 1, "warm": 2, "hot": 3}
+    if order.get(tier, 0) > order.get(fresh["tier"], 0):
+        errors.append(f"tier is '{tier}' but the record scores as '{fresh['tier']}' "
+                      f"({'; '.join(fresh['flags']) or 'score ' + str(fresh['score'])}): "
+                      "re-run pipeline rather than editing tiers by hand")
+    if tier == "hot":
+        dated = [s for s in (lead.get("signals") or []) if isinstance(s, dict)
+                 and str(s.get("source_url") or "").strip() and parse_date(s.get("date"))]
+        if not dated:
+            errors.append("hot lead without a dated, sourced signal")
+
+    if email and domain and mail_domain not in FREE_MAIL and mail_domain != domain \
+            and not mail_domain.endswith("." + domain) and not domain.endswith("." + mail_domain):
+        warnings.append(f"email domain ({mail_domain}) differs from company domain ({domain}): "
+                        "confirm the person works there")
+    if mail_domain in FREE_MAIL:
+        warnings.append("personal mailbox used as a business contact")
+    if email and is_generic_mailbox(email):
+        warnings.append("generic mailbox: find the person's own address if possible")
+    if not str(lead.get("title") or "").strip():
+        warnings.append("no job title")
+    if not str(lead.get("dmu_role") or "").strip():
+        warnings.append("no dmu_role: the rep will not know this person's part in the deal")
+    if not str(lead.get("owner") or "").strip():
+        warnings.append("no owner assigned")
+    if not str(lead.get("opener") or "").strip():
+        warnings.append("no suggested opener")
+    if "account_has_do_not_contact_person" in (lead.get("flags") or []):
+        warnings.append("someone else at this company is on the do-not-contact list: "
+                        "say so in the handoff note")
+    for sig in lead.get("signals") or []:
+        url = str((sig or {}).get("source_url") or "").strip() if isinstance(sig, dict) else ""
+        if url and not re.match(r"^(https?://|tool:)", url):
+            warnings.append(f"signal source is neither a link nor tool:<name>: {url[:60]}")
+    return errors, warnings
+
+
+def cmd_audit(args):
+    """Last check before anything is written to the CRM."""
+    cfg = load_config(args.workspace)
+    day = today_for(cfg, args.date)
+    data = load_json(args.input, "input")
+    leads = data.get("deliver") if isinstance(data, dict) else data
+    if not isinstance(leads, list):
+        raise SdrError("audit expects the JSON written by `pipeline`")
+    index = build_exclusion_index(args.workspace)
+    problems, notes, seen = [], [], set()
+    for lead in leads:
+        lid = lead.get("lead_id") or lead_id(lead)
+        label = f"{lead.get('contact_name') or '?'} at {lead.get('company') or lead.get('domain') or '?'}"
+        errors, warnings = audit_lead(cfg, lead, day)
+        excluded = exclusion_reason(index, lead)
+        if excluded:
+            errors.append(f"now on the exclusion list ({reason_code(excluded)}): remove from this delivery")
+        if lid in seen:
+            errors.append("appears twice in this delivery")
+        seen.add(lid)
+        problems += [{"lead_id": lid, "lead": label, "problem": e} for e in errors]
+        notes += [{"lead_id": lid, "lead": label, "note": w} for w in warnings]
+    emit({"ok": not problems, "checked": len(leads), "errors": problems, "warnings": notes,
+          "next": ("Fix or remove the leads with errors, then run audit again."
+                   if problems else "Safe to deliver.")})
+    return 0 if not problems else 1
 
 
 def ledger_row(lead, day, tier=None):
@@ -819,8 +1371,10 @@ def ledger_row(lead, day, tier=None):
     row = {field: lead.get(field, "") for field in LEDGER_FIELDS}
     row.update({"date": day.isoformat(), "lead_id": lead.get("lead_id") or lead_id(lead),
                 "tier": tier or lead.get("tier", ""), "sources": sources,
+                "score": num(lead.get("score", "")),
                 "domain": candidate_domain(lead),
-                "why_now": " ".join(str(lead.get("why_now") or "").split())})
+                "why_now": " ".join(str(lead.get("why_now") or "").split()),
+                "opener": " ".join(str(lead.get("opener") or "").split())})
     return row
 
 
@@ -832,16 +1386,23 @@ def cmd_commit(args):
     data = load_json(args.input, "input")
     if not isinstance(data, dict):
         raise SdrError("commit expects the JSON object written by `pipeline`")
+    crm = has_crm(cfg)
     known = {r.get("lead_id") for r in load_ledger(ws)}
-    rows, retry, skipped = [], [], 0
+    rows, sheet, retry, skipped = [], [], [], 0
     for lead in data.get("deliver") or []:
         lid = lead.get("lead_id") or lead_id(lead)
+        status = str(lead.get("crm_status") or "").lower()
         if lid in known:
             skipped += 1
-        elif str(lead.get("crm_status") or "").lower() in ("failed", "error"):
+        elif status in ("failed", "error"):
             retry.append(lead)  # CRM write failed: try again on the next run
         else:
+            if not crm:
+                lead["crm_status"] = "no_crm"
             rows.append(ledger_row(lead, day))
+            sheet.append(dict(ledger_row(lead, day), task_due=lead.get("task_due", ""),
+                              handoff_note=str(lead.get("handoff_note") or "").strip(),
+                              status="new", rep_notes="", outcome=""))
             known.add(lid)
     nurture_rows = []
     for lead in data.get("nurture") or []:
@@ -849,7 +1410,10 @@ def cmd_commit(args):
         if lid not in known:
             nurture_rows.append(ledger_row(lead, day, tier="nurture"))
             known.add(lid)
-    append_ledger(ws, rows + nurture_rows)
+    append_csv(ws_path(ws, "ledger.csv"), LEDGER_FIELDS, rows + nurture_rows)
+    if not crm and sheet:
+        append_csv(ws_path(ws, "lead-sheet.csv"), SHEET_FIELDS, sheet)
+
     carried = [] if data.get("backlog_merged", True) else load_backlog(ws)
     backlog, queued = [], set()
     for lead in (data.get("held") or []) + retry + carried:
@@ -857,74 +1421,153 @@ def cmd_commit(args):
         if lid not in known and lid not in queued:
             backlog.append(lead)
             queued.add(lid)
-    save_backlog(ws, backlog)
+    save_json(ws_path(ws, "backlog.json"), backlog)
+
+    # Keep what the report needs; the working files are disposable.
+    runs, log = run_log(ws, day)
+    quota = data.get("quota") or {}
+    if "targets" not in log and quota.get("tiers"):
+        log["targets"] = {t: quota["tiers"][t]["target_today"] for t in DELIVERED_TIERS
+                          if t in quota["tiers"]}
+    summary = data.get("summary") or {}
+    log["scored"] = max(int(log.get("scored") or 0), int(summary.get("input") or 0))
+    log["nurture"] = int(log.get("nurture") or 0) + len(nurture_rows)
+    log["held"] = len(backlog)
+    log["crm_failures"] = len(retry)
+    stage = log.setdefault("pipeline_dropped", {})
+    for item in data.get("dropped") or []:
+        stage[item.get("lead_id") or ""] = drop_code(item.get("reason"))
+    for key in ("credits_used", "balances"):
+        if isinstance(data.get(key), dict):
+            merged = dict(log.get(key) or {})
+            for tool, value in data[key].items():
+                merged[tool] = (merged.get(tool, 0) + value) if key == "credits_used" else value
+            log[key] = merged
+    save_json(ws_path(ws, "runs.json"), runs)
+
     emit({"date": day.isoformat(), "committed": len(rows),
           "nurture_recorded": len(nurture_rows), "already_in_ledger": skipped,
-          "held_for_next_run": len(backlog), "crm_failures_to_retry": len(retry)})
+          "held_for_next_run": len(backlog), "crm_failures_to_retry": len(retry),
+          "lead_sheet": None if crm else "lead-sheet.csv"})
 
 
 def cmd_report(args):
     cfg = load_config(args.workspace)
     ws = args.workspace
     day = today_for(cfg, args.date)
+    language = str((cfg.get("locale") or {}).get("language") or "en").lower()[:2]
+    t = LABELS.get(language, LABELS["en"])
     ledger = load_ledger(ws)
     quota = compute_quota(cfg, ledger, day)
+    log = load_state(ws, "runs.json").get(day.isoformat(), {})
     today = [r for r in ledger if r.get("date") == day.isoformat()
              and r.get("tier") in DELIVERED_TIERS]
-    company = (cfg.get("company") or {}).get("name") or "your company"
-    lines = [f"# AI SDR daily report: {day.isoformat()}", "", f"Company: {company}", ""]
-    lines += ["## Progress", "",
-              "| Tier | Today | Monthly goal | Delivered this month | Remaining | Pace |",
-              "|---|---|---|---|---|---|"]
+    company = (cfg.get("company") or {}).get("name") or ""
+    lines = [f"# {t['title']}: {day.isoformat()}", ""]
+    if company:
+        lines += [f"{t['company']}: {company}", ""]
+
+    lines += [f"## {t['progress']}", "",
+              f"| {t['tier']} | {t['target']} | {t['today']} | {t['goal']} | {t['month']} "
+              f"| {t['left']} | {t['pace']} |", "|---|---|---|---|---|---|---|"]
+    targets = log.get("targets") or {}
     for tier in DELIVERED_TIERS:
         info = quota["tiers"][tier]
-        lines.append(f"| {tier.title()} | {info['delivered_today']} | {info['monthly_goal']} | "
-                     f"{info['delivered_this_month']} | {info['remaining']} | "
-                     f"{info['pace'].replace('_', ' ')} |")
-    lines += ["", f"Working days left this month (including today): "
-              f"{quota['work_days_left_including_today']}", ""]
+        target = targets.get(tier, info["target_today"] + info["delivered_today"])
+        pace = t[info["pace"]]
+        if info["pace"] != "on_track":
+            pace += f" ({info['delivered_this_month'] - info['delivered_today']} / {num(info['expected_by_now'])})"
+        lines.append(f"| {t[tier]} | {target} | {info['delivered_today']} | {info['monthly_goal']} | "
+                     f"{info['delivered_this_month']} | {info['remaining']} | {pace} |")
+    lines += ["", f"{t['days_left']}: {quota['work_days_left_including_today']}", ""]
+    if not quota["is_work_day"] and not today:
+        lines += [t["not_work_day"], ""]
 
-    lines += ["## Distribution", ""]
+    drops = {}
+    by_lead = dict(log.get("shortlist_dropped") or {}, **(log.get("pipeline_dropped") or {}))
+    for code in by_lead.values():
+        drops[code] = drops.get(code, 0) + 1
+    if log:
+        lines += [f"## {t['funnel']}", ""]
+        if log.get("sourced_ids"):
+            lines.append(f"- {t['sourced']}: {len(log['sourced_ids'])}")
+            lines.append(f"- {t['shortlisted']}: {len(log.get('shortlisted_ids') or [])}")
+        if log.get("scored"):
+            lines.append(f"- {t['scored']}: {log['scored']}")
+        lines.append(f"- {t['today']}: {len(today)}")
+        if log.get("nurture"):
+            lines.append(f"- {t['nurture']}: {log['nurture']}")
+        if log.get("held"):
+            lines.append(f"- {t['held']}: {log['held']}")
+        if drops:
+            ranked = sorted(drops.items(), key=lambda kv: (-kv[1], kv[0]))
+            lines.append(f"- {t['dropped']}: " + ", ".join(f"{k} {v}" for k, v in ranked))
+        if log.get("credits_used") or log.get("balances"):
+            tools = sorted(set(log.get("credits_used") or {}) | set(log.get("balances") or {}))
+            parts = []
+            for tool in tools:
+                used = (log.get("credits_used") or {}).get(tool)
+                left = (log.get("balances") or {}).get(tool)
+                bits = ([f"{used} {t['used']}"] if used is not None else []) + \
+                       ([f"{left} {t['balance']}"] if left is not None else [])
+                parts.append(f"{tool} ({', '.join(bits)})")
+            lines.append(f"- {t['credits']}: " + "; ".join(parts))
+        lines.append("")
+
+    lines += [f"## {t['distribution']}", ""]
     if today:
         owners = {}
         for row in today:
-            entry = owners.setdefault(row.get("owner") or "Unassigned", {"hot": 0, "warm": 0})
+            entry = owners.setdefault(row.get("owner") or t["unassigned"], {"hot": 0, "warm": 0})
             entry[row["tier"]] += 1
-        lines += ["| Owner | Hot | Warm |", "|---|---|---|"]
+        lines += [f"| {t['owner']} | {t['hot']} | {t['warm']} |", "|---|---|---|"]
         for owner in sorted(owners):
             lines.append(f"| {owner} | {owners[owner]['hot']} | {owners[owner]['warm']} |")
     else:
-        lines.append("No leads were delivered today.")
+        lines.append(t["none"])
     lines.append("")
 
+    # The agent's own sections (headline, blockers, attention, suggestions)
+    # live in a notes file so regenerating the report never loses them.
+    notes_path = ws_path(ws, "reports", f"{day.isoformat()}.notes.md")
+    if os.path.exists(notes_path):
+        with open(notes_path, encoding="utf-8") as fh:
+            lines += [fh.read().strip(), ""]
+
+    if today:
+        lines += [f"## {t['details']}", ""]
     for tier in DELIVERED_TIERS:
         rows = sorted([r for r in today if r["tier"] == tier],
                       key=lambda r: -float(r.get("score") or 0))
         if not rows:
             continue
-        lines += [f"## {tier.title()} leads ({len(rows)})", ""]
+        lines += [f"### {t[tier]} ({len(rows)})", ""]
         for row in rows:
-            who = row.get("contact_name") or "(contact pending)"
+            who = row.get("contact_name") or t["pending"]
             title = f", {row['title']}" if row.get("title") else ""
-            lines.append(f"### {who}{title} at {row.get('company') or row.get('domain')}")
-            lines.append(f"- Score: {row.get('score')} | Owner: {row.get('owner') or 'Unassigned'}"
-                         f" | CRM: {row.get('crm_id') or row.get('crm_status') or 'not synced'}")
+            lines.append(f"**{who}{title} @ {row.get('company') or row.get('domain')}**")
+            crm = row.get("crm_id") or row.get("crm_status") or t["not_synced"]
+            lines.append(f"- {t['score']}: {num(row.get('score'))} | {t['owner']}: "
+                         f"{row.get('owner') or t['unassigned']} | CRM: {crm}")
             contact = [c for c in (row.get("email"), row.get("phone"), row.get("linkedin_url")) if c]
             if contact:
-                email_note = f" (email {row['email_status']})" if row.get("email_status") else ""
-                lines.append(f"- Contact: {' | '.join(contact)}{email_note}")
+                email_note = f" ({row['email_status']})" if row.get("email") and row.get("email_status") else ""
+                lines.append(f"- {t['contact']}: {' | '.join(contact)}{email_note}")
             if row.get("top_signal"):
-                when = f" on {row['signal_date']}" if row.get("signal_date") else ""
-                source = f" ([source]({row['source_url']}))" if row.get("source_url") else ""
-                lines.append(f"- Signal: {row['top_signal']}{when}{source}")
+                when = f" {row['signal_date']}" if row.get("signal_date") else ""
+                source = f" ([{t['source']}]({row['source_url']}))" if str(
+                    row.get("source_url") or "").startswith("http") else (
+                    f" ({row['source_url']})" if row.get("source_url") else "")
+                lines.append(f"- {t['signal']}: {row['top_signal']}{when}{source}")
             if row.get("why_now"):
-                lines.append(f"- Why now: {row['why_now']}")
+                lines.append(f"- {t['why']}: {row['why_now']}")
+            if row.get("opener"):
+                lines.append(f"- {t['opener']}: {row['opener']}")
             lines.append("")
 
     backlog = load_backlog(ws)
     if backlog:
-        lines += ["## Held for the next run", "",
-                  f"{len(backlog)} qualified leads are queued and will be offered first tomorrow.", ""]
+        lines += [f"## {t['held']}", "", f"{len(backlog)} {t['queued']}", ""]
     text = "\n".join(lines).rstrip() + "\n"
     os.makedirs(ws_path(ws, "reports"), exist_ok=True)
     path = ws_path(ws, "reports", f"{day.isoformat()}.md")
@@ -932,6 +1575,78 @@ def cmd_report(args):
         fh.write(text)
     print(text)
     print(f"<!-- saved to {path} -->")
+
+
+def cmd_stats(args):
+    """What became of delivered leads: the evidence for tuning."""
+    cfg = load_config(args.workspace)
+    ws = args.workspace
+    day = today_for(cfg, args.date)
+    since = day - dt.timedelta(days=args.days)
+    rows = [r for r in load_ledger(ws) if r.get("tier") in DELIVERED_TIERS
+            and (parse_date(r.get("date")) or day) >= since]
+    outcomes = {}
+    # outcomes.csv is filled from the CRM; lead-sheet.csv by reps when there is no CRM
+    for name in ("lead-sheet.csv", "outcomes.csv"):
+        for row in read_csv(ws_path(ws, name)):
+            outcome = (row.get("outcome") or "").strip().lower().replace(" ", "_")
+            reason = row.get("reason") or row.get("rep_notes") or ""
+            for key in (row.get("lead_id"), norm_email(row.get("email"))):
+                if key and outcome:
+                    outcomes[key] = (outcome, reason)
+
+    def bucket():
+        return {"delivered": 0, "with_outcome": 0, "contacted": 0, "replied": 0,
+                "meetings": 0, "won": 0, "disqualified": 0}
+
+    groups = {"tier": {}, "signal": {}, "owner": {}, "source": {}, "dmu_role": {}}
+    total, reasons = bucket(), {}
+
+    def add(entry, outcome):
+        entry["delivered"] += 1
+        if outcome is None:
+            return
+        entry["with_outcome"] += 1
+        if outcome == "disqualified":
+            entry["disqualified"] += 1
+            return
+        rank = OUTCOME_RANK.get(outcome, 0)
+        entry["contacted"] += rank >= 1
+        entry["replied"] += rank >= 2
+        entry["meetings"] += rank >= 3
+        entry["won"] += rank >= 5
+
+    for row in rows:
+        found = outcomes.get(row.get("lead_id")) or outcomes.get(norm_email(row.get("email")))
+        outcome = found[0] if found else None
+        if outcome == "disqualified" and found[1]:
+            reasons[found[1]] = reasons.get(found[1], 0) + 1
+        add(total, outcome)
+        keys = {"tier": [row.get("tier")], "signal": [row.get("top_signal") or "(no signal)"],
+                "owner": [row.get("owner") or "(unassigned)"],
+                "dmu_role": [row.get("dmu_role") or "(unknown)"],
+                "source": [s for s in (row.get("sources") or "").split(";") if s] or ["(unknown)"]}
+        for name, values in keys.items():
+            for value in values:
+                add(groups[name].setdefault(value, bucket()), outcome)
+
+    def rates(entry):
+        base = entry["with_outcome"]
+        entry["meeting_rate"] = round(entry["meetings"] / base, 2) if base else None
+        entry["disqualified_rate"] = round(entry["disqualified"] / base, 2) if base else None
+        return entry
+
+    out = {"period": {"from": since.isoformat(), "to": day.isoformat()},
+           "total": rates(total),
+           "by": {name: {k: rates(v) for k, v in sorted(g.items())} for name, g in groups.items()},
+           "disqualified_reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1]))}
+    if not outcomes:
+        out["note"] = ("No outcomes recorded: fill outcomes.csv from the CRM (columns lead_id or "
+                       "email, outcome, reason), or the outcome column of lead-sheet.csv, to see "
+                       "conversion by tier, signal and source.")
+    elif total["with_outcome"] < 20:
+        out["note"] = "Fewer than 20 outcomes: treat these rates as early signs, not conclusions."
+    emit(out)
 
 
 def build_parser():
@@ -960,8 +1675,14 @@ def build_parser():
     cmd.add_argument("--date")
     cmd.add_argument("--no-backlog", action="store_true", help="do not merge held leads from earlier runs")
     cmd.add_argument("--ignore-quota", action="store_true", help="deliver every warm lead, not just today's target")
+    cmd = add("audit", cmd_audit, "check leads for missing evidence before delivery")
+    cmd.add_argument("--in", dest="input", required=True)
+    cmd.add_argument("--date")
     cmd = add("commit", cmd_commit, "write delivered leads to the ledger")
     cmd.add_argument("--in", dest="input", required=True)
+    cmd.add_argument("--date")
+    cmd = add("stats", cmd_stats, "outcomes of delivered leads by tier, signal, source and owner")
+    cmd.add_argument("--days", type=int, default=30)
     cmd.add_argument("--date")
     return parser
 

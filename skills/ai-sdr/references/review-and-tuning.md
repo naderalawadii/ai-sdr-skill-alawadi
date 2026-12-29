@@ -12,8 +12,13 @@ Run it when asked, or as a second weekly schedule if the user wants one.
    contacted or not, replied, meeting booked, qualified, disqualified and the
    reason, deal opened, deal value. Without a CRM, read the `status` and
    `outcome` columns the reps fill in.
-2. **Join with the ledger** on email or CRM id, so each outcome sits next to
-   the lead's tier, score, top signal, sources and owner.
+2. **Write them to `outcomes.csv`** (columns `lead_id` or `email`,
+   `outcome`, `reason`, `updated`; outcome values are listed in
+   `scoring.md`), then run `python scripts/sdr.py stats -w <workspace>
+   --days 30`. (With no CRM, the reps' `outcome` column in `lead-sheet.csv` is
+   read directly.) It joins outcomes to the ledger and gives delivered, meetings,
+   disqualified and rates by tier, signal, source, DMU role and owner, plus
+   the disqualification reasons ranked.
 3. **Answer five questions:**
    - Are Hot leads converting better than Warm? If not, the Hot definition is
      not measuring anything.

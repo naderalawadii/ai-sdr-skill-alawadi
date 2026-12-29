@@ -88,15 +88,24 @@ Then:
    you. Patterns from fewer than about ten clients are hypotheses; say so in
    `icp.md` section 1.
 3. **Build `exclusions.csv`.** One row per company or person, with columns
-   `type,company,domain,email,note`. Types:
+   `type,company,domain,email,contact_name,linkedin_url,note`. Types:
    - `client`: current and recent customers
    - `open_deal`: companies sales is already talking to
    - `competitor`, `partner`: never to be prospected
-   - `dnc`: anyone who asked not to be contacted (by email or domain)
+   - `dnc`: anyone who asked not to be contacted. With an email, a
+     `contact_name` (plus company or domain) or a `linkedin_url`, it covers
+     that one person; fill in as many of the three as are known, because a
+     person is usually found by name before their email is. With only a
+     company or domain, it covers the whole company.
 
-   Always include the domain when it is known; matching by domain is far more
-   reliable than matching by name. If a CRM is connected, pull open deals and
-   customers from it and tell the user how many rows were added.
+   Get the domain for every company. A row with a name and no domain is
+   matched by name alone, which misses trading names and spelling variants;
+   `validate` counts such rows. Find missing domains from the CRM, the
+   client's invoices or a search, and ask the user for the ones you cannot
+   confirm. Do not fill a domain from memory. Where a client is known under
+   an Arabic name and an English one, or a group name and a brand, add a row
+   for each. If a CRM is connected, pull open deals and customers from it
+   and tell the user how many rows were added.
 
 If the company is new and has no clients, say that the ICP will be built from
 the founder's hypothesis and competitor customers, and that the first month is
@@ -113,20 +122,31 @@ partly a test of that hypothesis.
 - Check the number against credits and market size before accepting it (see
   "Credit math" in `tool-stack.md`). If the reachable market is 400 companies,
   100 hot leads a month is not a plan.
+- If the stated goal does not fit the budget (20 Hot a month on free tools
+  only), do not quietly change either. Show the arithmetic and the four
+  options from "Credit math", let the user choose, and until they do keep
+  their number in `goals.monthly` with the conflict written in `goals.note`.
+  As a guide, a free-only stack supports roughly three to six well-evidenced
+  leads a working day, most of them Warm.
 
 **What Hot and Warm mean here.** Offer the defaults and let them edit:
 - Hot: strong ICP fit, a fresh trigger or intent signal with a source, and a
   verified email or direct phone for a decision role. A rep should act today.
+  A switchboard number does not count as direct.
 - Warm: good fit and a way to reach someone relevant, but no fresh signal yet,
   or the contact is not confirmed as a decision maker. Worth a sequence, not a
   same-day call.
 
 Write the agreed wording into `icp.md` section 7 and the thresholds into
-`config.json` under `scoring.tiers`.
+`config.json` under `scoring.tiers`. Then test that the numbers produce the
+wording: see "Check the thresholds against the weights" in `scoring.md`.
 
 **Calendar**
 - Timezone, working days (Sunday to Thursday in much of the Middle East,
-  Monday to Friday elsewhere), public holidays or shutdown weeks.
+  Monday to Friday elsewhere), public holidays or shutdown weeks. Holidays go
+  in `locale.holidays` as `YYYY-MM-DD` dates; ask the user for them or look
+  them up, do not list them from memory. One list covers the whole team, so
+  with reps in two countries include only the days nobody works.
 - What time the team starts, so the run finishes before they do.
 
 **Team and routing**
@@ -138,6 +158,16 @@ Write the agreed wording into `icp.md` section 7 and the thresholds into
 - How reps should be told: CRM task only, a Slack or Teams message, an email
   digest. And whether messages are sent automatically or left as drafts
   (`notifications.mode`); default to drafts until the user says otherwise.
+  `notifications.channel` is the tool and place ("slack #sales-leads",
+  "email"); `notifications.recipients` is who gets the daily report, normally
+  the manager. Reps get their own digest at `team[].email`. If addresses are
+  missing, add an open item rather than leaving it silent.
+- Which language reps want their leads in (`locale.rep_language`), if it
+  differs from the user's.
+- Which DMU roles are worth a rep's time (`dmu.deliverable_roles`) and how
+  many contacts per company (`dedupe.max_contacts_per_account`, default 2).
+- Whose name goes on the ICP approval line in `icp.md`: the person who says
+  yes to it in this conversation.
 
 If there is no sales team and the user is the only seller, list them as the
 single owner. The routing still works.

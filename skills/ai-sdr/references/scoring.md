@@ -32,6 +32,7 @@ leave out anything unknown rather than guessing.
   "email": "sara@acme-logistics.com",
   "email_status": "verified",
   "phone": "+20 10 0000 0000",
+  "phone_type": "direct",
   "linkedin_url": "https://www.linkedin.com/in/sara-hassan",
 
   "fit": {"industry": true, "company_size": true, "geography": true,
@@ -44,7 +45,9 @@ leave out anything unknown rather than guessing.
   ],
 
   "sources": ["web_search", "hunter"],
-  "why_now": "Opened a Riyadh branch on 3 March and is hiring 12 drivers."
+  "why_now": "Opened a Riyadh branch on 3 March and is hiring 12 drivers.",
+  "opener": "Saw the Riyadh launch. How are you planning dispatch for the new fleet?",
+  "handoff_note": "Runs operations and signs for tooling. ..."
 }
 ```
 
@@ -56,11 +59,29 @@ Field rules:
   disqualifies it.
 - `signals[].type`: an id from `scoring.timing.signals`. Each needs a
   `source_url`, and a `date` (YYYY-MM-DD) unless the signal is evergreen.
-- `email_status`: `verified`, `accept_all` (the server accepts any address,
-  so it may still bounce) or `unverified`.
+  `source_url` is the page you read, or `tool:<name>` when a data tool
+  returned the fact and there is no page.
+- `email_status`: what the verifier said. The script reads `verified`,
+  `valid` and `deliverable` as **verified**; `accept_all`, `catch-all` and
+  `risky` as **accept-all** (the server accepts any address, so it may still
+  bounce); `invalid`, `undeliverable` and `not_found` as **no email**; and
+  anything else as **unverified**.
+- `phone_type`: `direct` or `mobile` for the person's own number;
+  `switchboard` for a main company line, which is kept for the note but
+  earns no points and does not make a lead reachable.
 - `dmu_role`: `economic_buyer`, `decision_maker`, `champion`,
-  `technical_evaluator`, `user` or `blocker`.
-- For `shortlist`, records can be company-only (no person yet).
+  `technical_evaluator`, `user` or `blocker`. One role per person: when
+  someone is both champion and decision maker, use the more senior role.
+- `country`: where the contact sits. Routing reads it, and understands common
+  spellings (Egypt, EG, مصر; Saudi Arabia, KSA, السعودية; UAE, and so on). Set
+  `routing_country` only when the lead should be routed by a different
+  country, for example where the trigger happened.
+- `sources`: the tools and pages that supplied a field on this record. A
+  lookup that returned nothing is not a source.
+- `why_now`, `opener`, `handoff_note`: written by you after `pipeline`, on
+  the leads in `deliver` (see `daily-run.md` step 8).
+- For `shortlist`, records are company-only (no person yet). Its output
+  records can be passed to `pipeline` as they are, with people added.
 
 ## Score = fit + timing + reach
 
@@ -77,32 +98,49 @@ earned.
   count as "fresh".
 - Dated signal: full points if its age is within the first half of its
   window, half points in the second half, nothing once the window has passed.
+  A date in the future is ignored (usually a mis-read page).
 - Several signals of the same type count once (the best one). Different types
   add up, capped at 30.
 
 **Reach (0 to 20).** Email: 12 if verified, 6 if accept-all, 2 if unverified.
-Phone: 5. LinkedIn URL: 3. Capped at 20.
+Direct phone: 5 (a switchboard number earns nothing). LinkedIn URL: 3.
+Capped at 20. A shared inbox (`info@`, `sales@`,
+`contact@` and similar) scores as unverified whatever the verifier says: it
+may be deliverable, but it does not reach this person.
 
 ## Tiers
 
 Checked in this order:
 
-1. **Disqualified** if any `anti_icp` rule matched, or any must-have criterion
-   is `false`.
+1. **Disqualified** if any `anti_icp` rule matched, any must-have criterion
+   is `false`, the job title contains a keyword from
+   `dmu.exclude_title_keywords` (matched on whole words, so "intern" does not
+   catch "International"), or `dmu_role` is set and is not in
+   `dmu.deliverable_roles`. At the shortlist stage a company is also dropped
+   when fit plus timing plus the maximum reach would still be below Warm
+   (`cannot_reach_warm`).
 2. **Hot** if all of these hold:
    - score at least `tiers.hot.min_score` (default 75)
    - at least one fresh dated signal with a source
-   - reachable: a verified email or a phone number (an accept-all email
-     counts only if `accept_catch_all` is true)
+   - reachable: a verified email or a direct phone number (an accept-all
+     email counts only if `accept_catch_all` is true)
    - `dmu_role` is in `tiers.hot.roles`
    - no must-have criterion is unknown
 3. **Warm** if the score is at least `tiers.warm.min_score` (default 50) and
    there is at least one contact route (email, phone or LinkedIn URL).
 4. **Nurture** otherwise: recorded, not delivered, not counted.
 
-A Warm lead that missed Hot for a reason other than score carries a
-`not_hot_because:` flag naming the reason. Those flags are the fastest way to
-see what to fix.
+A Warm lead carries one `not_hot_because:` flag for each thing that kept it
+out of Hot: `score_73_of_75`, `no_fresh_signal`, `no_verified_contact`,
+`not_a_decision_role`, `unverified_must_have`. Those flags are the fastest way
+to see what to fix, and near misses on score are worth a line in the report.
+
+**Check the thresholds against the weights.** After setting weights in setup,
+score three made-up leads with `pipeline --ignore-quota` on a scratch copy of
+the workspace: the ideal lead (should be Hot), a full-fit company with no
+trigger and only a LinkedIn URL (should be Warm if that is what the user
+calls Warm), and a partial fit (should be Nurture). If they land in the wrong
+tier, adjust the weights or thresholds before the pilot, not after.
 
 ## Duplicate rules
 
@@ -110,13 +148,31 @@ A candidate is dropped, with the reason, if:
 
 - its email, domain or normalised company name is in `exclusions.csv`
   (`excluded_client`, `excluded_open_deal`, `excluded_competitor`,
-  `excluded_partner`, `excluded_dnc`)
+  `excluded_partner`, `excluded_dnc`). `client`, `open_deal`, `competitor`
+  and `partner` rows exclude the whole company. A `dnc` row excludes the
+  whole company when it names nobody, and only that person when it has an
+  `email`, `contact_name` or `linkedin_url`.
+- the row has a company name but no domain, and the candidate's name starts
+  with it or the reverse, such as "Bayzat" and "Bayzat Technologies"
+  (`excluded_*_probable`)
+- the person has no email yet, works at the domain of a do-not-contact
+  address, and their name matches the part before the @
+  (`excluded_dnc_probable`)
 - the same person was already delivered: same LinkedIn URL, same email, or
   same name at the same company (`already_delivered`)
 - it scored Nurture within `dedupe.nurture_recheck_days` (`recently_evaluated`)
 - it appears twice in today's batch (`duplicate_in_batch`)
 - the company already has `dedupe.max_contacts_per_account` delivered
   contacts within `dedupe.account_cooldown_days` (`account_cap`)
+- it is a company-only record for a company with delivered contacts inside
+  the cooldown, and it carries no sourced signal newer than the last delivery
+  (`account_in_cooldown`). With a newer signal it comes back, marked with
+  `already_delivered_here` and `contact_slots_left`.
+- it is a company-only record that `shortlist` rejected on an earlier day
+  (`recently_rejected`): for `dedupe.disqualified_recheck_days` (default 180)
+  after a failed must-have or Anti-ICP match, and for
+  `dedupe.nurture_recheck_days` after `cannot_reach_warm`. A newer sourced
+  signal reopens it. These are kept in `seen.json`.
 
 Company names are compared after lower-casing and removing punctuation and
 legal forms (Inc, LLC, Ltd, GmbH, FZ-LLC, شركة, مؤسسة ...), with Arabic letter
@@ -137,6 +193,9 @@ target         = the smaller of the two; 0 on non-working days
 ```
 
 The cap stops a bad week turning into one huge, low-quality catch-up run.
+In the month of `goals.start_date`, the monthly goal is prorated to the
+working days from that date, so a run that starts on the 20th is not told it
+is three weeks behind.
 `candidates_to_source` is the total target times `sourcing_multiplier`
 (default 3), because roughly two in three candidates fall out along the way.
 
@@ -145,13 +204,39 @@ The cap stops a bad week turning into one huge, low-quality catch-up run.
 Hot leads are assigned first, highest score first. For each lead:
 
 1. If the company already has an owner in the ledger, use that owner.
-2. Otherwise take the active reps whose `segments` match the lead's country,
-   industry and tier (empty lists match anything) and who are under
-   `max_per_day`.
+2. Otherwise take the active reps whose `segments` match the lead's country
+   (`routing_country` if set), industry and tier (empty lists match anything)
+   and who are under `max_per_day`. Countries match across common spellings;
+   industries must be spelled the way `segments.industries` spells them.
 3. Among them, pick the one with the fewest leads of this tier this month
    divided by their `weight`.
 4. If none is eligible, use `routing.fallback_owner`, or leave it unassigned
    and flag it.
+
+Each lead also gets `task_due`: today plus `crm.task_due_days` for its tier,
+counted in working days.
+
+## The audit
+
+`audit` re-checks every lead in `deliver` just before delivery. Errors (must
+fix): no contact name, placeholder-looking name or domain, invalid email, no
+contact route, no `sources`, `why_now` missing or under about 25 characters,
+a tier better than the record scores, a Hot lead with no dated sourced
+signal, a lead now on the exclusion list, the same lead twice. Warnings
+(check): email domain differs from the company domain, personal or generic
+mailbox, no title, no `dmu_role`, no owner, no opener, another person at the
+company is do-not-contact, a signal source that is neither a link nor
+`tool:<name>`.
+
+## Outcomes and stats
+
+`outcomes.csv` has one row per lead sales has touched: `lead_id` or `email`,
+`outcome` (`not_contacted`, `contacted`, `replied`, `meeting`, `qualified`,
+`won` or `disqualified`), `reason`, `updated`. Record the furthest stage
+reached. Without a CRM, reps fill the `outcome` column of `lead-sheet.csv`
+instead and `stats` reads it from there. `stats` joins outcomes to the
+ledger and reports delivered, meetings, disqualified and rates by tier,
+signal, source, DMU role and owner.
 
 ## Scoring by hand
 

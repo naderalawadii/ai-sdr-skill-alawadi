@@ -87,10 +87,19 @@ Practical points:
 - **List exclusions too:** intern, student, assistant, freelancer, consultant,
   and titles that share a keyword but not the job ("Sales Engineer" when the
   target is "Head of Sales").
-- **Decide contacts per account.** One to three, buyer or champion first. Set
-  `dedupe.max_contacts_per_account` to match.
+- **Decide who to approach first**, and mark exactly one role "approach
+  first" in `icp.md`: the champion when the pain is felt below the budget
+  holder and the sale needs an internal push, the economic buyer when the
+  company is small or the purchase is the buyer's own call. A daily run looks
+  for that role first and the economic buyer second.
+- **Decide contacts per account.** Default two. Set
+  `dedupe.max_contacts_per_account` and write the same number in `icp.md`.
+- **Decide which roles are leads at all** (`dmu.deliverable_roles`). People in
+  the other roles are not delivered; they are context for the note.
+- **One role per person.** When someone is both champion and decision maker,
+  record the more senior role.
 - The roles listed under `scoring.tiers.hot.roles` are the only ones that can
-  make a lead Hot. A verified email for an end user is a Warm lead.
+  make a lead Hot.
 
 ## Anti-ICP
 
@@ -160,6 +169,25 @@ The model has to be mirrored into scoring, with matching ids:
   events that preceded the user's real wins.
 - Tier thresholds and the roles that count as decision roles go in
   `scoring.tiers`.
+- The title exclusion keywords from the DMU section go in
+  `dmu.exclude_title_keywords`, in every language the market uses. A title
+  containing one is disqualified automatically.
+- The roles worth delivering as leads go in `dmu.deliverable_roles`
+  (default: economic buyer, decision maker, champion). People in other roles
+  are context for the note, not leads. The number of contacts per company
+  goes in `dedupe.max_contacts_per_account`; write the same number in
+  `icp.md`.
+- Remove from `scoring.timing.signals` any signal that no connected tool can
+  observe (the template ships `inbound_interest` and `website_visit`, which
+  need first-party data). List them in `icp.md` as "not active yet" so they
+  can be switched on when the tool is connected.
+- Give every hard Anti-ICP rule a short name in `icp.md` (for example
+  `ride_hailing_platform`); that name is what goes in a candidate's
+  `anti_icp` list. Use an `anti_icp` name for "never, whatever else is true",
+  and a must-have criterion for "required, and may be unknown at first". Do
+  not encode the same rule both ways.
+- `validate` warns when an id scored in `config.json` is not explained in
+  `icp.md`. Keep the two in step.
 - Then set `"_template": false` and run `validate`.
 
 The split is 50 points for fit, 30 for timing and 20 for reach. Change the

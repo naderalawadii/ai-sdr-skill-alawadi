@@ -111,7 +111,10 @@ edit, not a message to send.
 - **Same account, same owner.** A new contact at a company that already has
   an owner in the ledger goes to that owner (`routing.keep_account_owner`).
 - **Segments.** A rep with `segments.countries`, `industries` or `tiers`
-  filled only receives matching leads; empty lists mean "anything".
+  filled only receives matching leads; empty lists mean "anything". Country
+  spellings are matched for you (KSA, Saudi, السعودية). Industry values must
+  match the `industry` you write on candidates, so agree the list in setup
+  and write it in `icp.md`.
 - **Balance.** Among eligible reps, the lead goes to whoever has the fewest
   leads of that tier this month relative to their `weight`. Hot leads are
   assigned first, so they are spread evenly rather than piling on one person.
@@ -150,14 +153,26 @@ Never include prospects as recipients of anything.
 
 ## No CRM
 
-Use a spreadsheet or database as the lead store, with the ledger columns as
-headers plus `status`, `rep_notes` and `outcome` columns for the team to fill
-in. One tab or view per rep filtered by owner works well. Everything else in
-this file still applies: search before adding, never overwrite the reps'
-columns, set an owner on every row.
+Leave `crm.system` empty. `commit` then writes every delivered lead to
+`lead-sheet.csv` in the workspace: date, tier, score, owner, task date,
+company, person, contact details, why now, source, opener, the full handoff
+note, and three columns the team fills in (`status`, `rep_notes`,
+`outcome`). The lead's `crm_status` is `no_crm`.
 
-If the user plans to adopt a CRM later, tell them the ledger imports cleanly
-as a CSV.
+- If the team wants a shared sheet (Google Sheets, Excel online, Airtable),
+  create it once in setup with the same columns, record its link in
+  `crm.location`, name the connector in `tools.crm`, and append each day's
+  new rows there after `commit`. One tab or view per rep filtered by owner
+  works well. Prove it in setup with one test row, as with a CRM.
+- `team[].crm_owner_id` stays empty; the owner is the rep's name.
+- There are no CRM tasks, so the follow-up date is the `task_due` column and
+  appears in each rep's digest.
+- Never overwrite the reps' columns. When reading outcomes for the weekly
+  review, read the shared sheet if there is one.
+
+Everything else in this file still applies: an owner on every row, and the
+ledger and exclusions are checked before anything is added. If the user
+plans to adopt a CRM later, tell them the sheet imports cleanly as a CSV.
 
 ## When a write fails
 

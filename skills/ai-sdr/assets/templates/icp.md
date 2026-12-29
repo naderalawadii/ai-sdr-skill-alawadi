@@ -25,6 +25,10 @@ referrals), and which facts are assumptions still to be tested.
 Segments, best first (each can have its own message and owner):
 1. TODO
 
+Spelling used on candidate records, so routing matches: industry values are
+written exactly as in `team[].segments.industries` in config.json (TODO: list
+them). `country` is where the contact sits.
+
 ## 3. Decision Making Unit (people)
 | Role in the deal | Typical titles (and Arabic / local equivalents) | Seniority | What they care about | Approach first? |
 |---|---|---|---|---|
@@ -37,15 +41,16 @@ Segments, best first (each can have its own message and owner):
 
 Title keywords to search: TODO
 Title keywords to exclude (interns, students, assistants, consultants...): TODO
-Contacts to deliver per account: TODO (default 1 to 3, the buyer first)
+Roles that are delivered as leads (must equal `dmu.deliverable_roles` in config.json): TODO
+Contacts to deliver per account (must equal `dedupe.max_contacts_per_account`): TODO (default 2; the role marked "approach first", then the economic buyer)
 
 ## 4. Anti-ICP
 Hard exclusions disqualify a company outright. Soft exclusions lower priority.
 
-| Type | Rule | Why |
-|---|---|---|
-| hard | TODO | TODO |
-| soft | TODO | TODO |
+| Type | Rule name (goes in a candidate's `anti_icp` list) | Rule | Why |
+|---|---|---|---|
+| hard | TODO_rule_name | TODO | TODO |
+| soft | | TODO | TODO |
 
 Always excluded, whatever the fit: existing clients, open deals, competitors,
 partners and anyone on the do-not-contact list (`exclusions.csv`).
@@ -59,6 +64,7 @@ Things that happen to a company that make now a good time.
 | leadership_change | TODO | | | 90 |
 | hiring_relevant_roles | TODO | | | 45 |
 | expansion | TODO | | | 90 |
+| tech_change | TODO | | | 120 |
 
 ## 6. Intent signals
 Things a company or person does that show interest in solving the problem.
@@ -78,8 +84,10 @@ Things a company or person does that show interest in solving the problem.
 - Nurture: fits, not ready. Recorded, re-checked later, never counted.
 
 ## 8. Search recipes
-The concrete queries and filters that produced good leads, per tool. Add to
-this list after every run that finds a productive query.
+The concrete queries and filters that produced good leads, per tool, with the
+date each was last run and what it returned. Start from
+`references/search-recipes.md`. Unattended runs propose additions in their
+report; add the ones that worked here at the weekly review.
 - TODO
 
 ## 9. Change log
