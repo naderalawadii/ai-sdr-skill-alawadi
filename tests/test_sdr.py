@@ -623,6 +623,55 @@ class FieldLessons(Base):
         self.assertIn("- Note: Careful: see flag", report)
         self.assertIn("sara@acme-logistics.com (verified) |", report)
 
+    def test_precheck_says_which_field_would_change_the_tier(self):
+        bare = dict(email="", email_status="")
+        people = [candidate(contact_name="Email Is Enough", **bare),                       # 53+15 -> 80 with email
+                  candidate(contact_name="Needs Phone", company="B", domain="b.com",
+                            linkedin_url="linkedin.com/in/np", signals=[
+                                {"type": "expansion", "date": "2026-03-01", "source_url": "https://x.test/n"}],
+                            fit={"industry": True, "company_size": True, "geography": True,
+                                 "business_model": True}, **bare),
+                  candidate(contact_name="No Route", company="C", domain="c.com", linkedin_url="",
+                            signals=[], **bare)]
+        out = json.loads(run("precheck", "-w", self.ws, "--in", self.write_json("p.json", people),
+                             "--date", "2026-03-10")[1])
+        got = {p["contact_name"]: p["lookup"] for p in out["reveal_in_this_order"]}
+        self.assertEqual(got["Email Is Enough"], "could become Hot with a verified email")
+        self.assertEqual(got["No Route"], "would become Warm with an email")
+        self.assertIn("only with a direct phone", got["Needs Phone"])
+        self.assertEqual([p["contact_name"] for p in out["reveal_in_this_order"]][-1], "Needs Phone")
+        self.assertTrue(all("lookup" not in d for d in out["do_not_reveal"]))
+
+    def test_id_does_not_change_when_contact_details_are_added(self):
+        bare = candidate(email="", email_status="", linkedin_url="")
+        self.assertEqual(sdr.lead_id(bare), sdr.lead_id(candidate()))
+
+    def test_rewording_after_commit_reaches_every_store(self):
+        self.cfg["crm"]["system"] = ""
+        self.save_cfg()
+        result = self.pipeline([candidate()])
+        result["deliver"][0].update(opener="First", handoff_note="Line one\nLine two")
+        path = self.write_json("result.json", result)
+        run("commit", "-w", self.ws, "--in", path, "--date", "2026-03-10")
+        sheet = os.path.join(self.ws, "lead-sheet.csv")
+        rows = sdr.read_csv(sheet)
+        rows[0]["rep_notes"] = "called, no answer"
+        with open(sheet, "w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=sdr.SHEET_FIELDS)
+            writer.writeheader()
+            writer.writerows(rows)
+        result["deliver"][0].update(opener="Second", handoff_note="Better line one\nLine two")
+        path = self.write_json("result.json", result)
+        out = json.loads(run("commit", "-w", self.ws, "--in", path, "--date", "2026-03-10")[1])
+        self.assertEqual((out["committed"], out["wording_updated"]), (0, True))
+        row = sdr.read_csv(sheet)[0]
+        self.assertEqual((row["opener"], row["rep_notes"]), ("Second", "called, no answer"))
+        self.assertTrue(row["handoff_note"].startswith("Better line one"))
+        self.assertEqual(sdr.load_ledger(self.ws)[0]["opener"], "Second")
+        report = run("report", "-w", self.ws, "--date", "2026-03-10")[1]
+        self.assertIn("  > Better line one", report)
+        self.assertEqual(len(sdr.load_ledger(self.ws)), 1)
+
     def test_near_miss_says_why(self):
         self.cfg["scoring"]["tiers"]["hot"]["min_score"] = 90
         self.save_cfg()

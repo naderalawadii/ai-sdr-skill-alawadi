@@ -1428,9 +1428,10 @@ python scripts/sdr.py quota    -w <workspace>
 ```
 
 - `validate` errors, or `ready_for_daily_run: false`: stop and report them.
-  Warnings do not stop the run; copy any that are new into "Needs your
-  attention". A mismatch between `icp.md` and `config.json` is reported
-  there too: follow `config.json` today.
+  Warnings do not stop the run. Put in "Needs your attention" every warning
+  a human has to act on that the previous report did not already list (all
+  of them when there is no previous report). A mismatch between `icp.md` and
+  `config.json` is reported there too: follow `config.json` today.
 - Not a working day, or `target_today_total` is 0: write a one-line report and
   stop. Spend nothing.
 - Otherwise note `target_today` for hot and warm, and `candidates_to_source`.
@@ -1478,8 +1479,8 @@ several without one:
 4. **Lookalikes**: companies similar to the best clients, and plain ICP
    filter searches. These fill the Warm target.
 
-Query patterns for each trigger, in English and Arabic, and the four checks a
-signal must pass before it is recorded, are in `search-recipes.md`.
+Query patterns for each trigger, in English and Arabic, and how to check a
+signal before it is recorded, are in `search-recipes.md`.
 
 For every company keep: name, domain, country, industry, size, and each
 signal with its type, date and source. Write the list to `raw.json` in the
@@ -1545,8 +1546,12 @@ Only `enrich_these` goes forward. A record there with
 `already_delivered_here` is a returning account: find a different person, and
 only as many as `contact_slots_left`. A record flagged `needs_fit_check:<ids>`
 reaches Warm only if those unknown criteria are true: try one more source for
-them (the company's own site, a second tool) before looking for people, and
-skip the company today if they stay unknown and credits are tight.
+them (the company's own site, a second tool) before looking for people. If
+they are still unknown, or there is no second source, leave the company out
+of today's run altogether: do not look for people there and do not pass it
+to `precheck` or `pipeline`, so nothing is recorded against it and it is
+open again on a day when a source can answer. List it under "Needs your
+attention" with the criteria nobody could check.
 
 If the list is much shorter than needed, go back to step 3 with a different
 angle once or twice, then accept the shortfall. If every source in
@@ -1560,9 +1565,11 @@ For each shortlisted company, find people in the roles listed in
 `dmu.deliverable_roles`, using the contact-search tools and the titles in
 `icp.md`: the role marked "approach first", then the economic buyer. Other
 roles (users, technical evaluators, blockers) are context for the note, not
-leads; the script drops them. Record everyone you find in a deliverable role:
-the script keeps the best `dedupe.max_contacts_per_account` per company
-whatever order they are listed in.
+leads; the script drops them. Record everyone the contact search returned,
+each with a `dmu_role`: a person whose title is not in the DMU table at all
+is a `user`. The script keeps the best `dedupe.max_contacts_per_account`
+deliverable people per company whatever order they are listed in, and the
+report's funnel counts everyone recorded.
 
 Confirm the person still works there when the source allows it; job-change
 data is a common source of stale leads. Set `dmu_role` on each record, and
@@ -1580,12 +1587,22 @@ to `people.json` and run:
 python scripts/sdr.py precheck -w <workspace> --in people.json
 ```
 
-It writes nothing. `reveal_in_this_order` is who is worth a lookup, with what
-the lookup could change (`could become Hot`, `would become Warm`, or `tier
-would not change`). `do_not_reveal` is everyone else, with the reason:
-already delivered, on the exclusion list, a probable match for a
-do-not-contact address (`excluded_dnc_probable`), over the per-company cap,
-an excluded title or role, or unable to reach Warm. Spend nothing on them.
+It writes nothing. `reveal_in_this_order` is who is worth a lookup, each with
+a `lookup` line saying what it could change and which field it depends on:
+
+| `lookup` | Pay? |
+|---|---|
+| `could become Hot with a verified email` | Always. |
+| `would become Warm with an email` | Always: without it the person is not delivered at all. |
+| `could become Hot only with a direct phone as well` | When a phone finder is connected and the cap allows. An email alone will not change the tier. |
+| `tier would not change` | Only while today's credit cap allows. It adds a route for the rep, nothing more. |
+
+`do_not_reveal` is everyone else, with the reason: already delivered, on the
+exclusion list, a probable match for a do-not-contact address
+(`excluded_dnc_probable`), over the per-company cap, an excluded title or
+role, or unable to reach Warm. Spend nothing on them, whatever else the
+entry says. A person's `lead_id` stays the same from here to the ledger, so
+your credit log can use it.
 
 If the CRM is connected, search it for each remaining person and company now.
 Drop anyone who already exists, and add customers or open deals you discover
@@ -1609,13 +1626,10 @@ Run the waterfall from `tool-stack.md` on the people left. For each, record:
   record. A lookup that returned nothing is not a source; mention it in the
   handoff note ("email not found by <tool>") so nobody pays for it twice.
 
-Reveal in the order `precheck` gave. Pay for everyone marked `could become
-Hot` or `would become Warm`. Pay for `tier would not change` (already Warm
-through LinkedIn, and a lookup cannot make them Hot) only while today's
-credit cap allows: an email still helps the rep, but it is the first spend
-to cut. Stop when the people with a verified route number about a third more
-than today's targets, or when the list runs out. You do not need to re-score
-after each reveal.
+Reveal in the order `precheck` gave, following the table in step 5. Stop when
+the people with a verified route number about a third more than today's
+targets, or when the list runs out. You do not need to re-score after each
+reveal.
 
 ### 7. Score, tier and assign
 
@@ -1640,8 +1654,10 @@ lists:
 Read the flags. Each `not_hot_because:` flag names one thing that kept a lead
 out of Hot (`score_73_of_75`, `no_verified_contact`, `no_fresh_signal`,
 `not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`). A lead
-held back only by `no_verified_contact` is worth one more enrichment attempt
-with a different provider, then re-run `pipeline`.
+whose blockers would all clear with a verified email (`no_verified_contact`,
+alone or with a score a few points short for the same reason) is worth one
+more enrichment attempt with the next provider in `tools.email_finder`, if
+there is one, then re-run `pipeline`.
 `account_has_do_not_contact_person` means someone else at that company asked
 not to be contacted: deliver the lead, and say so in the note.
 `phone_type_unknown_not_counted_as_direct` and `routing_country_ignored` are
@@ -1700,10 +1716,14 @@ python scripts/sdr.py commit -w <workspace> --in result.json
 
 Commit after the CRM writes, never before: the ledger must describe what
 actually landed. Leads marked `failed` are queued for the next run.
-`commit` is safe to repeat with the same file: leads already in the ledger
-are skipped and the day's credits are not counted twice. A ledger written by
-an older version of the script is upgraded to the current columns
-automatically.
+`commit` is safe to repeat: leads already in the ledger are not added again
+and the day's credits are not counted twice. To correct the wording of a
+lead delivered today, edit `why_now`, `opener` or `handoff_note` in
+`result.json` and run `commit` again: it updates the ledger, the lead sheet
+and the report's copy, and leaves the reps' own columns alone. (With a CRM,
+update the record there too.) Do not edit the workspace CSV files by hand. A
+ledger written by an older version of the script is upgraded to the current
+columns automatically.
 
 ### 11. Report and notify
 
@@ -1784,7 +1804,9 @@ a section per owner with each lead's contact route, signal, why now, opener,
 handoff note, task date and flags to check. In the progress table, "expected
 before today" is the share of the monthly goal that the working days already
 gone should have produced. You write the judgement, in
-`reports/<date>.notes.md`, in `locale.language`:
+`reports/<date>.notes.md`, in `locale.language`, as four `##` sections with
+these names translated, in this order (the file is inserted as it is, after
+the progress table):
 
 - **Headline:** delivered versus target, in one sentence, and whether the
   month is on pace.
@@ -1921,7 +1943,7 @@ recent enough that the person is likely still there.
 
 ## Confirming a signal before it earns points
 
-Open the source and confirm all four, or do not record the signal:
+Open the source and confirm all four before recording the signal:
 
 1. **It is the right company.** Names collide ("Delta", "Al Noor",
    "National"). Match the domain, the city or the executives named.
@@ -1931,6 +1953,15 @@ Open the source and confirm all four, or do not record the signal:
    republished. Record that date.
 4. **The link is the page you read.** Not a search results page, not an
    aggregator that will change tomorrow.
+
+When the page cannot be opened and all you have is a search or news tool's
+result (headline, link, publication date), the signal may still be recorded
+if the headline itself states the event about this company: check 1 against
+the tool's company field or domain, take check 2 from the headline's own
+words, use the publication date for check 3 and say "reported on" rather
+than "happened on", and use the tool's link for check 4. The table under
+"Setting `signals`" in `daily-run.md` is the rule; this section is how to
+apply it.
 
 A rumour, a post with no link, or something a tool "summarised" without a
 source can go in the note for the rep. It does not go in `signals`.

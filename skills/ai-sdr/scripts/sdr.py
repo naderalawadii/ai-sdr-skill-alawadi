@@ -242,6 +242,27 @@ def csv_header(path):
         return [h.strip().lower() for h in next(csv.reader(fh), [])]
 
 
+def update_csv(path, key, columns, changes):
+    """Overwrite `columns` on the rows whose `key` is in `changes`. Other columns are untouched."""
+    header = csv_header(path)
+    if not header or not changes:
+        return 0
+    rows, touched = read_csv(path), 0
+    for row in rows:
+        new = changes.get(row.get(key))
+        if new and row.get("date") == new.get("date"):
+            for col in columns:
+                if col in header and col in new and row.get(col, "") != new[col]:
+                    row[col] = new[col]
+                    touched += 1
+    if touched:
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=header, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+    return touched
+
+
 def append_csv(path, fields, rows):
     """Append rows. A file written with an older set of columns is upgraded first."""
     header = csv_header(path)
@@ -427,12 +448,14 @@ def lead_id(cand):
     domain = candidate_domain(cand)
     company = norm_company(cand.get("company"))
     person = norm_company(cand.get("contact_name"))
-    if linkedin:
+    if person and (domain or company):
+        key = "pn:" + person + "@" + (domain or company)
+    elif linkedin:
         key = "li:" + linkedin
     elif email:
         key = "em:" + email
     elif person:
-        key = "pn:" + person + "@" + (domain or company)
+        key = "pn:" + person + "@"
     else:
         key = "co:" + (domain or company)
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
@@ -965,7 +988,7 @@ def score_candidate(cfg, cand, day, stage="full"):
     warm_min = float(warm.get("min_score") or 50)
     reachable = (state == "verified" or direct_phone(cand)
                  or (bool(hot.get("accept_catch_all")) and state == "accept_all"))
-    if has_phone and not direct_phone(cand) and state != "verified":
+    if has_phone and not direct_phone(cand):
         flags.append("phone_type_unknown_not_counted_as_direct")
     role = str(cand.get("dmu_role") or "").strip().lower()
     hot_roles = [str(r).lower() for r in (hot.get("roles") or [])]
@@ -1319,6 +1342,10 @@ def cmd_validate(args):
     # Setup progress: a workspace can be valid and still never have run a pilot.
     steps = (cfg.get("setup") or {}).get("steps") if cfg else None
     incomplete = [s for s in SETUP_STEPS if not steps.get(s)] if isinstance(steps, dict) else []
+    if isinstance(steps, dict) and steps.get("schedule") and \
+            not (cfg.get("goals") or {}).get("start_date"):
+        warnings.append("setup.steps.schedule is true but goals.start_date is empty: the first "
+                        "month is not prorated, so quota and the report will say 'behind' from day one")
     blocking = [s for s in incomplete if s != "schedule"]
     not_ready = readiness(cfg) if cfg else []
     ready = not errors and not blocking and not not_ready
@@ -1491,45 +1518,55 @@ def cmd_precheck(args):
                             "reason": "disqualified: " + "; ".join(cand["flags"])})
     alive = [c for c in scored if c["tier"] != "disqualified"]
 
-    def if_found(cand):
-        """The tier this person would get if a lookup returned a verified email and a mobile."""
+    def if_found(cand, phone):
+        """The tier this person would get if a lookup returned a verified email (and a mobile)."""
         probe = dict(cand, email="precheck.person@" + (candidate_domain(cand) or "unknown.invalid"),
-                     email_status="verified", phone="+10000000000", phone_type="mobile")
+                     email_status="verified")
+        if phone:
+            probe.update(phone="+10000000000", phone_type="mobile")
         return score_candidate(cfg, probe, day)["tier"]
 
     for cand in alive:
-        cand["tier_if_found"] = if_found(cand)
-    possible = [dict(c, tier=c["tier_if_found"]) for c in alive
-                if c["tier_if_found"] in DELIVERED_TIERS]
+        cand["tier_if_email"] = if_found(cand, False)
+        cand["tier_if_phone_too"] = if_found(cand, True)
+    possible = [dict(c, tier=c["tier_if_phone_too"]) for c in alive
+                if c["tier_if_phone_too"] in DELIVERED_TIERS]
     keep, over = apply_account_cap(cfg, possible)
     keep_ids = {c["lead_id"] for c in keep}
 
     def gain(c):
-        if c["tier_if_found"] == "hot" and c["tier"] != "hot":
-            return 0, "could become Hot"
+        if c["tier"] != "hot" and c["tier_if_email"] == "hot":
+            return 0, "could become Hot with a verified email"
+        if c["tier"] == "nurture" and c["tier_if_email"] in DELIVERED_TIERS:
+            return 1, "would become Warm with an email"
+        if c["tier"] != "hot" and c["tier_if_phone_too"] == "hot":
+            return 2, "could become Hot only with a direct phone as well"
         if c["tier"] == "nurture":
-            return 1, "would become Warm"
-        return 2, "tier would not change: a lookup only adds a contact route"
+            return 2, "would become Warm only with a direct phone as well"
+        return 3, "tier would not change: a lookup only adds a contact route"
 
     reveal = sorted([c for c in alive if c["lead_id"] in keep_ids],
                     key=lambda c: (gain(c)[0], -float(c["best_possible"])))
-    weak = [c for c in alive if c["tier_if_found"] not in DELIVERED_TIERS]
+    weak = [c for c in alive if c["tier_if_phone_too"] not in DELIVERED_TIERS]
 
-    def line(c):
-        return {"lead_id": c["lead_id"], "contact_name": c.get("contact_name"),
-                "company": c.get("company"), "dmu_role": c.get("dmu_role"),
-                "tier_now": c["tier"], "tier_if_found": c["tier_if_found"],
-                "lookup": gain(c)[1], "score_now": c["score"],
-                "best_possible": c["best_possible"]}
+    def line(c, lookup=True):
+        out = {"lead_id": c["lead_id"], "contact_name": c.get("contact_name"),
+               "company": c.get("company"), "dmu_role": c.get("dmu_role"),
+               "tier_now": c["tier"], "tier_if_email": c["tier_if_email"],
+               "tier_if_phone_too": c["tier_if_phone_too"], "score_now": c["score"]}
+        if lookup:
+            out["lookup"] = gain(c)[1]
+        return out
 
     emit({"date": day.isoformat(),
           "reveal_in_this_order": [line(c) for c in reveal],
           "do_not_reveal": dropped + over + [
-              dict(line(c), reason=f"cannot_reach_warm: best possible {c['best_possible']} "
-                                   f"of {num(warm_min)}") for c in weak],
-          "note": "Nothing was written. Pay for people in reveal_in_this_order from the top. "
-                  "Always pay for 'could become Hot' and 'would become Warm'; pay for "
-                  "'tier would not change' only while today's credit cap allows."})
+              dict(line(c, False), reason=f"cannot_reach_warm: best possible {c['best_possible']} "
+                                          f"of {num(warm_min)}") for c in weak],
+          "note": "Nothing was written. Pay for people in reveal_in_this_order from the top: always "
+                  "for 'with a verified email' and 'would become Warm'; for 'only with a direct "
+                  "phone' when a phone finder is connected; for 'tier would not change' only while "
+                  "today's credit cap allows. Never for anyone in do_not_reveal."})
 
 
 def cmd_simulate(args):
@@ -1656,8 +1693,8 @@ def audit_lead(cfg, lead, day):
         warnings.append(f"fit.geography is true but country '{lead.get('country')}' is not in "
                         "markets.countries: say in the note where they operate in our markets")
     if lead.get("contact_unconfirmed"):
-        warnings.append("contact_unconfirmed: say in why_now that the person's current role "
-                        "could not be confirmed")
+        warnings.append("contact_unconfirmed: say in why_now and the note that this contact "
+                        "could not be confirmed as the person the signal is about")
     if "account_has_do_not_contact_person" in (lead.get("flags") or []):
         warnings.append("someone else at this company is on the do-not-contact list: "
                         "say so in the handoff note")
@@ -1725,12 +1762,15 @@ def _commit(args):
         raise SdrError("commit expects the JSON object written by `pipeline`")
     crm = has_crm(cfg)
     known = {r.get("lead_id") for r in load_ledger(ws)}
-    rows, sheet, retry, skipped = [], [], [], 0
+    rows, sheet, retry, skipped, amended = [], [], [], 0, {}
     for lead in data.get("deliver") or []:
         lid = lead.get("lead_id") or lead_id(lead)
         status = str(lead.get("crm_status") or "").lower()
         if lid in known:
             skipped += 1
+            # delivered earlier today: later wording replaces the earlier wording
+            amended[lid] = dict(ledger_row(lead, day),
+                                handoff_note=str(lead.get("handoff_note") or "").strip())
         elif status in ("failed", "error"):
             retry.append(lead)  # CRM write failed: try again on the next run
         else:
@@ -1750,6 +1790,11 @@ def _commit(args):
     append_csv(ws_path(ws, "ledger.csv"), LEDGER_FIELDS, rows + nurture_rows)
     if not crm and sheet:
         append_csv(ws_path(ws, "lead-sheet.csv"), SHEET_FIELDS, sheet)
+    text = ("why_now", "opener")
+    reworded = update_csv(ws_path(ws, "ledger.csv"), "lead_id", text, amended)
+    if not crm:
+        reworded += update_csv(ws_path(ws, "lead-sheet.csv"), "lead_id",
+                               text + ("handoff_note",), amended)
 
     carried = [] if data.get("backlog_merged", True) else load_backlog(ws)
     backlog, queued = [], set()
@@ -1787,12 +1832,12 @@ def _commit(args):
         if str(lead.get("crm_status") or "").lower() not in ("failed", "error"):
             extras[lid] = {"task_due": lead.get("task_due", ""),
                            "handoff_note": str(lead.get("handoff_note") or "").strip(),
-                           "flags": [f for f in (lead.get("flags") or [])
-                                     if not f.startswith("not_hot_because:score_")]}
+                           "flags": list(lead.get("flags") or [])}
     save_json(ws_path(ws, "runs.json"), runs)
 
     emit({"date": day.isoformat(), "committed": len(rows),
           "nurture_recorded": len(nurture_rows), "already_in_ledger": skipped,
+          "wording_updated": bool(reworded),
           "held_for_next_run": len(backlog), "crm_failures_to_retry": len(retry),
           "lead_sheet": None if crm else "lead-sheet.csv"})
 
@@ -1910,12 +1955,17 @@ def cmd_report(args):
                     row.get("source_url") or "").startswith("http") else (
                     f" ({row['source_url']})" if row.get("source_url") else "")
                 lines.append(f"- {t['signal']}: {row['top_signal']}{when}{source}")
-            if row.get("why_now"):
+            note = more.get("handoff_note") or ""
+            if row.get("why_now") and row["why_now"] not in note:
                 lines.append(f"- {t['why']}: {row['why_now']}")
-            if row.get("opener"):
+            if row.get("opener") and row["opener"] not in note:
                 lines.append(f"- {t['opener']}: {row['opener']}")
-            if more.get("handoff_note"):
-                lines.append(f"- {t['note']}: " + " ".join(more["handoff_note"].split()))
+            note_lines = [ln.strip() for ln in note.splitlines() if ln.strip()]
+            if len(note_lines) == 1:
+                lines.append(f"- {t['note']}: {note_lines[0]}")
+            elif note_lines:
+                lines.append(f"- {t['note']}:")
+                lines += [f"  > {ln}  " for ln in note_lines]
             if more.get("flags"):
                 lines.append(f"- {t['flags']}: " + ", ".join(more["flags"]))
             lines.append("")

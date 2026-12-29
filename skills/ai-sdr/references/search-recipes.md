@@ -98,7 +98,7 @@ recent enough that the person is likely still there.
 
 ## Confirming a signal before it earns points
 
-Open the source and confirm all four, or do not record the signal:
+Open the source and confirm all four before recording the signal:
 
 1. **It is the right company.** Names collide ("Delta", "Al Noor",
    "National"). Match the domain, the city or the executives named.
@@ -108,6 +108,15 @@ Open the source and confirm all four, or do not record the signal:
    republished. Record that date.
 4. **The link is the page you read.** Not a search results page, not an
    aggregator that will change tomorrow.
+
+When the page cannot be opened and all you have is a search or news tool's
+result (headline, link, publication date), the signal may still be recorded
+if the headline itself states the event about this company: check 1 against
+the tool's company field or domain, take check 2 from the headline's own
+words, use the publication date for check 3 and say "reported on" rather
+than "happened on", and use the tool's link for check 4. The table under
+"Setting `signals`" in `daily-run.md` is the rule; this section is how to
+apply it.
 
 A rumour, a post with no link, or something a tool "summarised" without a
 source can go in the note for the rep. It does not go in `signals`.
