@@ -65,7 +65,9 @@ Field rules:
 - `signals[].type`: an id from `scoring.timing.signals`. Each needs a
   `source_url`, and a `date` (YYYY-MM-DD) unless the signal is evergreen.
   `source_url` is the page you read, or `tool:<name>` when a data tool
-  returned the fact and there is no page.
+  returned the fact and there is no page. Anything else ("n/a", "unknown",
+  a sentence) is not a source: the signal earns nothing and is flagged
+  `signal_source_is_not_a_link_ignored`.
 - `email_status`: what the verifier said. The script reads `verified`,
   `valid` and `deliverable` as **verified**; `accept_all`, `catch-all` and
   `risky` as **accept-all** (the server accepts any address, so it may still
@@ -73,8 +75,15 @@ Field rules:
   anything else as **unverified**. `"accept_all": true` beside a "valid"
   status makes it accept-all. A shared mailbox (`info@`, `sales@`, `hr@`)
   becomes **generic**: it is kept for the note, earns no points and is not a
-  contact route. Results and the ledger carry one of `verified`,
-  `accept_all`, `unverified`, `generic` or `not_found`.
+  contact route; role mailboxes such as `ceo@` and `procurement@` count as
+  shared too. A status that says the address was guessed or built from a
+  pattern discards the address (`guessed_email_discarded`), and an address
+  the verifier rejected is not kept. Results and the ledger carry one of
+  `verified`, `accept_all`, `unverified`, `generic` or `not_found`.
+- `dmu_role`: `economic_buyer`, `decision_maker`, `champion` and so on.
+  "Economic Buyer" and "decision-maker" are read as the same roles.
+- `fit` values are `true`, `false` or left out. The words "true"/"yes" and
+  "false"/"no" are accepted; anything else counts as unknown.
 - `phone_type`: `direct` or `mobile` when the source says the number is the
   person's own; `switchboard` for a main company line, which is kept for the
   note but earns no points. Leave it out when the source does not say: the
@@ -220,7 +229,11 @@ A candidate is dropped, with the reason, if:
   address, and their name matches the part before the @
   (`excluded_dnc_probable`)
 - the same person was already delivered: same LinkedIn URL, same email, or
-  same name at the same company (`already_delivered`)
+  same name at the same company, whether the company was written with its
+  domain or only its name (`already_delivered`); two records in one batch
+  that share an email or a profile are one person (`duplicate_in_batch`)
+- the company's domain, a subdomain of it, or the email's domain is on the
+  exclusion list
 - it scored Nurture within `dedupe.nurture_recheck_days`
   (`recently_evaluated`), unless something new is known about the person: a
   sourced signal newer than that day, or an email or phone the ledger row
@@ -309,7 +322,9 @@ true.
 `outcome` (`not_contacted`, `contacted`, `replied`, `meeting`, `qualified`,
 `won` or `disqualified`), `reason`, `updated`. Record the furthest stage
 reached. Without a CRM, reps fill the `outcome` column of `lead-sheet.csv`
-instead and `stats` reads it from there. `stats` joins outcomes to the
+instead and `stats` reads it from there. Free text is read where its
+meaning is plain ("Meeting booked", "اجتماع", "Won!"); anything else is
+listed under `outcomes_not_understood` instead of being counted as a stage. `stats` joins outcomes to the
 ledger and reports delivered, meetings, disqualified and rates by tier,
 signal, source, DMU role and owner.
 

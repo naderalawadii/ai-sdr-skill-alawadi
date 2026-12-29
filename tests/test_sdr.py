@@ -231,13 +231,13 @@ class Scoring(Base):
         self.assertIn("signal_without_source_ignored:funding", result["flags"])
 
     def test_stale_signal_and_half_life(self):
-        stale = self.score(signals=[{"type": "funding", "date": "2025-10-01", "source_url": "u"}])
+        stale = self.score(signals=[{"type": "funding", "date": "2025-10-01", "source_url": "https://news.test/u"}])
         self.assertEqual(stale["breakdown"]["timing"], 0.0)
-        older = self.score(signals=[{"type": "funding", "date": "2026-01-01", "source_url": "u"}])
+        older = self.score(signals=[{"type": "funding", "date": "2026-01-01", "source_url": "https://news.test/u"}])
         self.assertEqual(older["breakdown"]["timing"], 10.0)
 
     def test_evergreen_signal_scores_but_is_not_fresh(self):
-        result = self.score(signals=[{"type": "tech_in_use", "source_url": "u"}])
+        result = self.score(signals=[{"type": "tech_in_use", "source_url": "https://news.test/u"}])
         self.assertEqual(result["breakdown"]["timing"], 8.0)
         self.assertEqual(result["tier"], "warm")
         self.assertTrue(any(f.startswith("not_hot_because") and "no_fresh_signal" in f
@@ -263,8 +263,8 @@ class Scoring(Base):
         fit = dict(candidate()["fit"])
         del fit["company_size"]
         result = self.score(fit=fit, signals=[
-            {"type": "funding", "date": "2026-03-01", "source_url": "u"},
-            {"type": "leadership_change", "date": "2026-03-01", "source_url": "u"}])
+            {"type": "funding", "date": "2026-03-01", "source_url": "https://news.test/u"},
+            {"type": "leadership_change", "date": "2026-03-01", "source_url": "https://news.test/u"}])
         self.assertEqual(result["tier"], "warm")
         self.assertIn("unknown_must_have:company_size", result["flags"])
 
@@ -385,7 +385,7 @@ class EndToEnd(Base):
     def test_bad_input_is_a_clean_error(self):
         path = self.write_json("bad.json", {"nope": 1})
         code, _ = run("pipeline", "-w", self.ws, "--in", path)
-        self.assertEqual(code, 0)  # an object with no lists is simply an empty batch
+        self.assertEqual(code, 2)  # an object with no candidates in it is said, not read as empty
         with open(path, "w") as fh:
             fh.write("{not json")
         with redirect_stdout(io.StringIO()):
@@ -409,7 +409,7 @@ class Guards(Base):
         self.assertEqual(self.score(title="متدرب مبيعات")["tier"], "disqualified")
 
     def test_future_dated_signal_is_ignored(self):
-        result = self.score(signals=[{"type": "funding", "date": "2026-06-01", "source_url": "u"}])
+        result = self.score(signals=[{"type": "funding", "date": "2026-06-01", "source_url": "https://news.test/u"}])
         self.assertEqual(result["breakdown"]["timing"], 0.0)
         self.assertIn("signal_dated_in_future_ignored:funding", result["flags"])
 
@@ -548,7 +548,7 @@ class FieldLessons(Base):
         again = self.shortlist([wrong_geo], date="2026-03-11")
         self.assertIn("recently_rejected", again["dropped"][0]["reason"])
         # a newer sourced signal reopens the delivered account, with the slots left
-        fresh = company(signals=[{"type": "expansion", "date": "2026-03-08", "source_url": "https://n/x"}])
+        fresh = company(signals=[{"type": "expansion", "date": "2026-03-08", "source_url": "https://n.test/x"}])
         reopened = self.shortlist([fresh])["enrich_these"][0]
         self.assertEqual(reopened["already_delivered_here"], ["Mostafa Kamel"])
         self.assertEqual(reopened["contact_slots_left"], 1)
@@ -1129,9 +1129,18 @@ class FieldLessons(Base):
         self.assertIn("failed_must_have:company_size", reason)
 
     def test_a_script_fault_is_one_readable_line(self):
-        path = self.write_json("bad.json", [{"company": "X", "domain": "x.test", "fit": "yes"}])
-        code, _, err = run("pipeline", "-w", self.ws, "--in", path, full=True)
-        self.assertIn(code, (2, 3))
+        path = self.write_json("odd.json", [{"company": "X", "domain": "x.test", "fit": "yes"}])
+        code, out, err = run("pipeline", "-w", self.ws, "--in", path, full=True)
+        self.assertEqual(code, 0)  # a record of the wrong shape is flagged, not fatal
+        self.assertIn("fit_is_not_an_object_ignored", out)
+        original = sdr.compute_quota
+        sdr.compute_quota = lambda *a, **k: 1 / 0
+        try:
+            code, _, err = run("quota", "-w", self.ws, full=True)
+        finally:
+            sdr.compute_quota = original
+        self.assertEqual(code, 3)
+        self.assertIn("unexpected ZeroDivisionError in 'quota'", err)
         self.assertNotIn("Traceback", err)
 
     def test_init_creates_the_lead_sheet_header(self):
@@ -1163,6 +1172,252 @@ class FieldLessons(Base):
         self.assertIn("Hot target missed by two.", report)
         self.assertIn("hunter (2 مستخدم, 48 متبقي)", report)
         self.assertIn("Saw the Series A news.", report)
+
+
+class Hardening(Base):
+    """Each test is a fault an adversarial pass over the script reproduced."""
+
+    shortlist, pipeline = FieldLessons.shortlist, FieldLessons.pipeline
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["crm"]["system"] = ""  # leads land in lead-sheet.csv
+        self.save_cfg()
+
+    def commit(self, result, date="2026-03-10"):
+        path = self.write_json("result.json", result)
+        code, out, err = run("commit", "-w", self.ws, "--in", path, "--date", date, full=True)
+        return code, (json.loads(out) if out.strip().startswith("{") else out), err
+
+    def person(self, n, **over):
+        base = dict(company=f"Co {n}", domain=f"co{n}.test", contact_name=f"Person {n}",
+                    email=f"p@co{n}.test", linkedin_url=f"linkedin.com/in/p{n}")
+        return candidate(**dict(base, **over))
+
+    def test_an_exclusion_file_saved_by_a_spreadsheet_still_protects(self):
+        path = os.path.join(self.ws, "exclusions.csv")
+        with open(path, "w", encoding="utf-8-sig") as fh:
+            fh.write("Type;Company Name;Website;Email Address\nclient;Acme;acme-logistics.test;\n")
+        self.assertIn("excluded_client", self.pipeline([candidate()])["dropped"][0]["reason"])
+        with open(path, "w", encoding="utf-8") as fh:  # no header row: nothing can be read
+            fh.write("client,Acme,acme-logistics.test\nclient,Beta,beta.test\n")
+        out = json.loads(run("validate", "-w", self.ws)[1])
+        self.assertFalse(out["ok"])
+        self.assertIn("protect nobody", " ".join(out["errors"]))
+
+    def test_a_clients_subdomain_and_a_dnc_persons_second_address_are_stopped(self):
+        self.exclusions([{"type": "client", "company": "Big", "domain": "big.test"},
+                         {"type": "DNC", "email": "s.hassan@acme-logistics.test"}])
+        sub = candidate(company="Big Egypt", domain="", website="https://careers.big.test/jobs",
+                        contact_name="Omar Ali", email="omar@eg.big.test", linkedin_url="")
+        alias = candidate()  # Sara Hassan, sara@acme-logistics.test
+        other = candidate(contact_name="Mona Adel", email="mona@acme-logistics.test",
+                          linkedin_url="linkedin.com/in/mona-adel")
+        result = self.pipeline([sub, alias, other])
+        reasons = sorted(d["reason"].split(":")[0] for d in result["dropped"])
+        self.assertEqual(reasons, ["excluded_client", "excluded_dnc_probable"])
+        self.assertEqual([l["contact_name"] for l in result["deliver"]], ["Mona Adel"])
+
+    def test_one_person_is_one_lead_however_the_record_is_written(self):
+        first = self.pipeline([candidate(linkedin_url="")], "2026-03-10", "--ignore-quota")
+        self.commit(first)
+        # next day: same person, found through LinkedIn, the record has no domain and no email
+        again = candidate(domain="", email="", email_status="",
+                          linkedin_url="https://www.linkedin.com/in/sara-hassan-1")
+        result = self.pipeline([again], "2026-03-11", "--ignore-quota")
+        self.assertEqual(result["deliver"], [])
+        self.assertIn("already_delivered", result["dropped"][0]["reason"])
+        # same batch: one mailbox and one profile under two spellings of the name
+        twins = [self.person(7, contact_name="Mohamed Ali"), self.person(7, contact_name="Mohammed Ali")]
+        result = self.pipeline(twins, "2026-03-11", "--ignore-quota")
+        self.assertEqual(len(result["deliver"]), 1)
+        self.assertIn("duplicate_in_batch", result["dropped"][-1]["reason"])
+        result["deliver"].append(dict(result["deliver"][0], lead_id="other", contact_name="M. Ali"))
+        code, out = run("audit", "-w", self.ws, "--in", self.write_json("twice.json", result),
+                        "--date", "2026-03-11")
+        self.assertIn("appears twice", out)
+
+    def test_a_failed_lookup_is_recorded_for_someone_already_on_file(self):
+        self.cfg["dedupe"]["max_contacts_per_account"] = 1
+        self.save_cfg()
+        weak = self.person(1, email="", email_status="", linkedin_url="", signals=[],
+                           fit=dict(candidate()["fit"], pain_evidence=False, business_model=False))
+        self.commit(self.pipeline([weak], "2026-03-10", "--ignore-quota"))
+        self.assertEqual([r["email_status"] for r in sdr.load_ledger(self.ws)], [""])
+        looked = dict(weak, email_status="not_found")
+        self.commit(self.pipeline([looked], "2026-03-11", "--ignore-quota"), "2026-03-11")
+        self.assertEqual([r["email_status"] for r in sdr.load_ledger(self.ws)], ["", "not_found"])
+        third = self.pipeline([looked], "2026-03-12", "--ignore-quota")
+        self.assertIn("recently_evaluated", third["dropped"][0]["reason"])
+
+    def test_a_source_must_be_a_link_or_a_tool(self):
+        for source in ("n/a", "unknown", "-", "rumour on a forum"):
+            lead = candidate(signals=[{"type": "funding", "date": "2026-03-01", "source_url": source}])
+            out = sdr.score_candidate(self.cfg, lead, DAY)
+            self.assertEqual(out["breakdown"]["timing"], 0, source)
+            self.assertIn("signal_source_is_not_a_link_ignored:funding", out["flags"])
+        for source in ("https://news.test/a", "news.test/a?id=3", "tool:lusha"):
+            lead = candidate(signals=[{"type": "funding", "date": "2026-03-01", "source_url": source}])
+            self.assertGreater(sdr.score_candidate(self.cfg, lead, DAY)["breakdown"]["timing"], 0, source)
+
+    def test_an_interrupted_commit_is_completed_by_running_it_again(self):
+        result = self.pipeline([self.person(1), self.person(2)], "2026-03-10", "--ignore-quota")
+        ledger = [sdr.ledger_row(l, DAY) for l in result["deliver"]]
+        sdr.append_csv(os.path.join(self.ws, "ledger.csv"), sdr.LEDGER_FIELDS, ledger)  # then it died
+        code, out, _ = self.commit(result)
+        self.assertEqual((code, out["committed"]), (0, 0))
+        sheet = sdr.read_csv(os.path.join(self.ws, "lead-sheet.csv"))
+        self.assertEqual(sorted(r["contact_name"] for r in sheet), ["Person 1", "Person 2"])
+        self.commit(result)
+        self.assertEqual(len(sdr.read_csv(os.path.join(self.ws, "lead-sheet.csv"))), 2)
+
+    def test_a_lead_sheet_resaved_by_a_spreadsheet_keeps_the_reps_notes(self):
+        self.commit(self.pipeline([self.person(1)], "2026-03-10", "--ignore-quota"))
+        path = os.path.join(self.ws, "lead-sheet.csv")
+        rows = sdr.read_csv(path)
+        rows[0].update(rep_notes="called, call back Sunday", outcome="Meeting booked")
+        with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=sdr.csv_header(path) or list(rows[0]), delimiter=";")
+            writer.writeheader()
+            writer.writerows(rows)
+        with open(path, "ab") as fh:  # and one cell typed in a legacy Arabic code page
+            fh.write("x;y;z;اتصلت".encode("cp1256") + b"\n")
+        code, out, err = self.commit(self.pipeline([self.person(2)], "2026-03-11", "--ignore-quota"),
+                                     "2026-03-11")
+        self.assertEqual((code, out["committed"]), (0, 1), err)
+        rows = sdr.read_csv(path)
+        self.assertEqual(sdr.csv_header(path)[:3], sdr.SHEET_FIELDS[:3])
+        self.assertEqual(rows[0]["rep_notes"], "called, call back Sunday")
+        self.assertEqual(rows[-1]["contact_name"], "Person 2")
+        stats = json.loads(run("stats", "-w", self.ws, "--date", "2026-03-12")[1])
+        self.assertEqual(stats["total"]["meetings"], 1)  # "Meeting booked" is read as a meeting
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("a,b,c\n1,2,3\n")
+        code, _, err = self.commit(self.pipeline([self.person(3)], "2026-03-12", "--ignore-quota"),
+                                   "2026-03-12")
+        self.assertEqual(code, 2)
+        self.assertIn("header row this script does not recognise", err)
+
+    def test_formulas_from_scraped_text_are_stored_as_text(self):
+        lead = self.person(1, company='=HYPERLINK("http://evil.test","Acme")', title="@SUM(1+1)",
+                           phone="+966 55 123 4567", phone_type="mobile")
+        result = self.pipeline([lead], "2026-03-10", "--ignore-quota")
+        result["deliver"][0].update(opener="-2+3 saw the launch", handoff_note="+Why now: launch",
+                                    why_now="Opened a branch in Riyadh on 3 March, hiring drivers.")
+        self.commit(result)
+        row = sdr.read_csv(os.path.join(self.ws, "lead-sheet.csv"))[0]
+        self.assertEqual(row["company"][:2], "'=")
+        self.assertEqual((row["title"][:2], row["opener"][:2], row["handoff_note"][:2]),
+                         ("'@", "'-", "'+"))
+        self.assertEqual(row["phone"], "+966 55 123 4567")  # a phone number stays a phone number
+
+    def test_the_backlog_survives_a_partial_or_an_old_result_file(self):
+        self.cfg["goals"]["monthly"] = {"hot": 0, "warm": 22}
+        self.save_cfg()
+        four = [self.person(n, signals=[]) for n in range(1, 5)]
+        first = self.pipeline(four)
+        self.commit(first)
+        held = {b["contact_name"] for b in sdr.load_backlog(self.ws)}
+        self.assertEqual(len(held), len(first["held"]))
+        self.assertTrue(held)
+        self.commit({"deliver": []})
+        self.assertEqual({b["contact_name"] for b in sdr.load_backlog(self.ws)}, held)
+        # held leads are offered before a new, better-scoring one
+        new = self.person(9, signals=[], phone="+20 100 000 0000", phone_type="mobile")
+        second = self.pipeline([new], "2026-03-11")
+        self.assertTrue({l["contact_name"] for l in second["deliver"]} <= held | {"Person 9"})
+        self.assertIn(second["deliver"][0]["contact_name"], held)
+        self.commit(second, "2026-03-11")
+        after = {b["contact_name"] for b in sdr.load_backlog(self.ws)}
+        self.commit(first, "2026-03-10")  # yesterday's file, committed again by mistake
+        self.assertEqual({b["contact_name"] for b in sdr.load_backlog(self.ws)}, after)
+
+    def test_config_values_of_the_wrong_kind_are_named_not_crashed_on(self):
+        for change, word in ((lambda c: c.update(team=["Ahmed", "Sara"]), "team[0]"),
+                             (lambda c: c["goals"]["monthly"].update(hot="40 leads"), "goals.monthly.hot"),
+                             (lambda c: c["scoring"]["fit"]["criteria"][0].update(weight="high"), "weight"),
+                             (lambda c: c["scoring"]["timing"]["signals"].update(funding=20), "funding"),
+                             (lambda c: c.update(crm="hubspot"), "crm must be an object"),
+                             (lambda c: c["team"][0].update(segments={"countries": "Egypt"}), "countries")):
+            cfg = json.loads(json.dumps(self.cfg))
+            change(cfg)
+            with open(os.path.join(self.ws, "config.json"), "w", encoding="utf-8") as fh:
+                json.dump(cfg, fh)
+            code, out, err = run("validate", "-w", self.ws, full=True)
+            self.assertIn(word, out, word)
+            self.assertNotIn("unexpected", err)
+            code, _, err = run("quota", "-w", self.ws, full=True)
+            self.assertEqual(code, 2, word)
+        self.save_cfg()
+
+    def test_dates_the_script_cannot_read_are_errors_and_zero_is_a_number(self):
+        self.cfg["locale"]["holidays"] = ["12/03/2026", "2026-03-16 to 2026-03-18"]
+        self.cfg["goals"]["start_date"] = "20/03/2026"
+        self.save_cfg()
+        errors = " ".join(json.loads(run("validate", "-w", self.ws)[1])["errors"])
+        for text in ("12/03/2026", "2026-03-16 to 2026-03-18", "goals.start_date"):
+            self.assertIn(text, errors)
+        self.cfg["locale"]["holidays"], self.cfg["goals"]["start_date"] = [], "2026-01-01"
+        self.cfg["dedupe"]["account_cooldown_days"] = 0  # no cooldown at all
+        self.save_cfg()
+        self.commit(self.pipeline([self.person(1)], "2026-03-10", "--ignore-quota"))
+        again = self.shortlist([company(company="Co 1", domain="co1.test")], "2026-03-12")
+        self.assertNotIn("account_in_cooldown", json.dumps(again["dropped"]))
+
+    def test_odd_inputs_are_read_or_refused_in_words(self):
+        for value in ("none", "", None, []):
+            self.assertNotEqual(sdr.score_candidate(self.cfg, candidate(anti_icp=value), DAY)["tier"],
+                                "disqualified")
+        text = sdr.score_candidate(self.cfg, candidate(fit={k: "true" for k in candidate()["fit"]}), DAY)
+        self.assertEqual(text["breakdown"]["fit"], 50)
+        one = self.write_json("one.json", candidate())
+        self.assertEqual(json.loads(run("pipeline", "-w", self.ws, "--in", one, "--date",
+                                        "2026-03-10", "--ignore-quota")[1])["summary"]["input"], 1)
+        path = os.path.join(self.ws, "utf16.json")
+        with open(path, "w", encoding="utf-16") as fh:
+            json.dump([candidate()], fh)
+        self.assertEqual(run("pipeline", "-w", self.ws, "--in", path, "--date", "2026-03-10")[0], 0)
+        result = self.pipeline([self.person(1)], "2026-03-10", "--ignore-quota")
+        result["credits_used"] = {"finder": {"searches": 3, "verifications": 5}, "other": "2", "x": None}
+        code, _, err = self.commit(result)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sdr.load_state(self.ws, "runs.json")["2026-03-10"]["credits_used"],
+                         {"finder": 8, "other": 2, "x": 0})
+
+    def test_roles_mailboxes_guesses_and_profiles_are_normalised(self):
+        spelled = sdr.score_candidate(self.cfg, candidate(dmu_role="Economic Buyer"), DAY)
+        self.assertEqual(spelled["tier"], "hot")
+        for address in ("ceo@acme-logistics.test", "procurement@acme-logistics.test"):
+            self.assertEqual(sdr.email_state(candidate(email=address))[1], "generic")
+        self.assertEqual(sdr.email_state(candidate(email="h.r@acme-logistics.test"))[1], "verified")
+        guessed = sdr.score_candidate(self.cfg, candidate(email_status="pattern (first.last)"), DAY)
+        self.assertEqual((guessed["email"], guessed["breakdown"]["reach"] < 12), ("", True))
+        self.assertIn("guessed_email_discarded", guessed["flags"])
+        failed = sdr.score_candidate(self.cfg, candidate(email_status="invalid"), DAY)
+        self.assertEqual((failed["email"], failed["email_status"]), ("", "not_found"))
+        self.assertEqual(sdr.norm_linkedin("https://m.linkedin.com/in/sara-hassan/ar"),
+                         "linkedin.com/in/sara-hassan")
+        self.assertEqual(sdr.candidate_domain({"domain": "gmail.com", "company": "X"}), "")
+        hot = sdr.score_candidate(self.cfg, candidate(signals=[
+            {"type": "tech_in_use", "source_url": "tool:builtwith"},
+            {"type": "hiring_relevant_roles", "date": "2026-02-20", "source_url": "https://jobs.test/1"}]), DAY)
+        self.assertEqual((hot["top_signal"], hot["signal_date"]), ("hiring_relevant_roles", "2026-02-20"))
+
+    def test_a_report_rebuilt_for_an_earlier_day_says_what_it_said_then(self):
+        self.commit(self.pipeline([self.person(1)], "2026-03-10", "--ignore-quota"))
+        self.commit(self.pipeline([self.person(2)], "2026-03-12", "--ignore-quota"), "2026-03-12")
+        then = sdr.compute_quota(self.cfg, sdr.load_ledger(self.ws), DAY)
+        self.assertEqual(then["tiers"]["hot"]["delivered_this_month"], 1)
+
+    def test_output_does_not_depend_on_the_console_code_page(self):
+        import subprocess
+        script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")
+        path = self.write_json("ar.json", [candidate(company="شركة أكمي", contact_name="سارة حسن")])
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        done = subprocess.run([sys.executable, script, "pipeline", "-w", self.ws, "--in", path,
+                               "--date", "2026-03-10", "--ignore-quota"], capture_output=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("سارة حسن", done.stdout.decode("utf-8"))
 
 
 class Package(unittest.TestCase):

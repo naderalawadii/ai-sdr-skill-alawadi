@@ -1355,6 +1355,12 @@ note, and three columns the team fills in (`status`, `rep_notes`,
 `outcome`). The lead's `crm_status` is `no_crm`. `init` creates the file with
 its header row, which is the exact column list.
 
+Reps may open and save the file in a spreadsheet: `commit` reads it back
+whatever separator or encoding the spreadsheet used and keeps their columns.
+It refuses to write only when the header row is gone. Text that a
+spreadsheet would run as a formula (a cell starting with `=`, `+`, `-` or
+`@` that is not a phone number) is stored with a leading apostrophe.
+
 - If the team wants a shared sheet (Google Sheets, Excel online, Airtable),
   create it once in setup with the header row copied from `lead-sheet.csv`,
   record its link in `crm.location`, name the connector in `tools.crm`, and
@@ -1860,8 +1866,11 @@ batch, inside the cap they approve for it.
 exclusion list, a probable match for a do-not-contact address
 (`excluded_dnc_probable`), over the per-company cap, an excluded title or
 role, or unable to reach Warm. Spend nothing on them, whatever else the
-entry says. A person's `lead_id` stays the same from here to the ledger, so
-your credit log can use it.
+entry says. A person's `lead_id` stays the same from here to the ledger as
+long as the record keeps the company's name and domain as the shortlist
+gave them, so your credit log can use it. Copy `domain` from the shortlist
+onto every person; the same person written once with the domain and once
+without is still recognised, by email, profile link or name.
 
 If the CRM is connected, search it for each remaining person and company now.
 Drop anyone who already exists, and add customers or open deals you discover
@@ -2003,7 +2012,12 @@ python scripts/sdr.py commit -w <workspace> --in result.json
 Commit after the CRM writes, never before: the ledger must describe what
 actually landed. Leads marked `failed` are queued for the next run.
 `commit` is safe to repeat: leads already in the ledger are not added again
-and the day's credits are not counted twice. To correct the wording of a
+and the day's credits are not counted twice. If it stopped half-way (a
+locked file, a full disk), run it again with the same file: it adds to the
+lead sheet whatever the ledger already has and the sheet lacks. It dates
+the rows with the `date` inside `result.json`, so a commit run after
+midnight still belongs to the day the leads were scored for. A file with
+no `held` list, or an older day's file, never empties the backlog. To correct the wording of a
 lead delivered today, edit `why_now`, `opener` or `handoff_note` in
 `result.json` and run `commit` again: it updates the ledger, the lead sheet
 and the report's copy, and leaves the reps' own columns alone. (With a CRM,
@@ -2365,7 +2379,9 @@ Field rules:
 - `signals[].type`: an id from `scoring.timing.signals`. Each needs a
   `source_url`, and a `date` (YYYY-MM-DD) unless the signal is evergreen.
   `source_url` is the page you read, or `tool:<name>` when a data tool
-  returned the fact and there is no page.
+  returned the fact and there is no page. Anything else ("n/a", "unknown",
+  a sentence) is not a source: the signal earns nothing and is flagged
+  `signal_source_is_not_a_link_ignored`.
 - `email_status`: what the verifier said. The script reads `verified`,
   `valid` and `deliverable` as **verified**; `accept_all`, `catch-all` and
   `risky` as **accept-all** (the server accepts any address, so it may still
@@ -2373,8 +2389,15 @@ Field rules:
   anything else as **unverified**. `"accept_all": true` beside a "valid"
   status makes it accept-all. A shared mailbox (`info@`, `sales@`, `hr@`)
   becomes **generic**: it is kept for the note, earns no points and is not a
-  contact route. Results and the ledger carry one of `verified`,
-  `accept_all`, `unverified`, `generic` or `not_found`.
+  contact route; role mailboxes such as `ceo@` and `procurement@` count as
+  shared too. A status that says the address was guessed or built from a
+  pattern discards the address (`guessed_email_discarded`), and an address
+  the verifier rejected is not kept. Results and the ledger carry one of
+  `verified`, `accept_all`, `unverified`, `generic` or `not_found`.
+- `dmu_role`: `economic_buyer`, `decision_maker`, `champion` and so on.
+  "Economic Buyer" and "decision-maker" are read as the same roles.
+- `fit` values are `true`, `false` or left out. The words "true"/"yes" and
+  "false"/"no" are accepted; anything else counts as unknown.
 - `phone_type`: `direct` or `mobile` when the source says the number is the
   person's own; `switchboard` for a main company line, which is kept for the
   note but earns no points. Leave it out when the source does not say: the
@@ -2520,7 +2543,11 @@ A candidate is dropped, with the reason, if:
   address, and their name matches the part before the @
   (`excluded_dnc_probable`)
 - the same person was already delivered: same LinkedIn URL, same email, or
-  same name at the same company (`already_delivered`)
+  same name at the same company, whether the company was written with its
+  domain or only its name (`already_delivered`); two records in one batch
+  that share an email or a profile are one person (`duplicate_in_batch`)
+- the company's domain, a subdomain of it, or the email's domain is on the
+  exclusion list
 - it scored Nurture within `dedupe.nurture_recheck_days`
   (`recently_evaluated`), unless something new is known about the person: a
   sourced signal newer than that day, or an email or phone the ledger row
@@ -2609,7 +2636,9 @@ true.
 `outcome` (`not_contacted`, `contacted`, `replied`, `meeting`, `qualified`,
 `won` or `disqualified`), `reason`, `updated`. Record the furthest stage
 reached. Without a CRM, reps fill the `outcome` column of `lead-sheet.csv`
-instead and `stats` reads it from there. `stats` joins outcomes to the
+instead and `stats` reads it from there. Free text is read where its
+meaning is plain ("Meeting booked", "اجتماع", "Won!"); anything else is
+listed under `outcomes_not_understood` instead of being counted as a stage. `stats` joins outcomes to the
 ledger and reports delivered, meetings, disqualified and rates by tier,
 signal, source, DMU role and owner.
 

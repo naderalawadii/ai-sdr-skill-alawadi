@@ -254,8 +254,11 @@ batch, inside the cap they approve for it.
 exclusion list, a probable match for a do-not-contact address
 (`excluded_dnc_probable`), over the per-company cap, an excluded title or
 role, or unable to reach Warm. Spend nothing on them, whatever else the
-entry says. A person's `lead_id` stays the same from here to the ledger, so
-your credit log can use it.
+entry says. A person's `lead_id` stays the same from here to the ledger as
+long as the record keeps the company's name and domain as the shortlist
+gave them, so your credit log can use it. Copy `domain` from the shortlist
+onto every person; the same person written once with the domain and once
+without is still recognised, by email, profile link or name.
 
 If the CRM is connected, search it for each remaining person and company now.
 Drop anyone who already exists, and add customers or open deals you discover
@@ -397,7 +400,12 @@ python scripts/sdr.py commit -w <workspace> --in result.json
 Commit after the CRM writes, never before: the ledger must describe what
 actually landed. Leads marked `failed` are queued for the next run.
 `commit` is safe to repeat: leads already in the ledger are not added again
-and the day's credits are not counted twice. To correct the wording of a
+and the day's credits are not counted twice. If it stopped half-way (a
+locked file, a full disk), run it again with the same file: it adds to the
+lead sheet whatever the ledger already has and the sheet lacks. It dates
+the rows with the `date` inside `result.json`, so a commit run after
+midnight still belongs to the day the leads were scored for. A file with
+no `held` list, or an older day's file, never empties the backlog. To correct the wording of a
 lead delivered today, edit `why_now`, `opener` or `handoff_note` in
 `result.json` and run `commit` again: it updates the ledger, the lead sheet
 and the report's copy, and leaves the reps' own columns alone. (With a CRM,

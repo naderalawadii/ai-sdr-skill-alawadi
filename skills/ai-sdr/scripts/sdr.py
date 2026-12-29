@@ -32,6 +32,7 @@ import calendar
 import csv
 import datetime as dt
 import hashlib
+import io
 import json
 import math
 import os
@@ -80,16 +81,30 @@ GENERIC_MAILBOXES = {
     "marketing", "hr", "jobs", "careers", "career", "billing", "accounts",
     "help", "service", "customerservice", "noreply", "no-reply", "webmaster",
     "reception", "general",
+    # role mailboxes: a seat, not a named person, and often read by an assistant
+    "ceo", "gm", "md", "cfo", "coo", "cto", "procurement", "purchasing", "finance",
+    "accounting", "it", "press", "media", "pr", "orders", "order", "operations", "ops",
+    "legal", "tenders", "partnerships", "recruitment", "talent", "bd", "business",
 }
 PLACEHOLDER_DOMAINS = {"example.com", "example.org", "example.net", "test.com",
-                       "domain.com", "company.com", "email.com"}
+                       "domain.com", "company.com"}
 PLACEHOLDER_NAMES = {"john doe", "jane doe", "test", "test test", "first last",
                      "firstname lastname", "n a", "unknown", "tbd"}
 # What different verifiers call the same three answers.
 VERIFIED_WORDS = {"verified", "valid", "deliverable", "ok", "safe"}
 CATCH_ALL_WORDS = {"accept_all", "acceptall", "catch_all", "catchall", "risky"}
 INVALID_WORDS = {"invalid", "undeliverable", "bounce", "bounced", "disposable",
-                 "not_found", "does_not_exist"}
+                 "not_found", "does_not_exist", "do_not_mail", "spamtrap", "abuse", "blocked"}
+# An address a tool or a person built from a pattern is not evidence (ground rule 1).
+GUESSED_MARKS = ("guess", "pattern", "generated", "constructed", "inferred", "predicted")
+# What CRM exports call the exclusion columns.
+EXCLUSION_ALIASES = {"company name": "company", "account": "company", "account name": "company",
+                     "organisation": "company", "organization": "company", "website": "domain",
+                     "url": "domain", "company domain": "domain", "email address": "email",
+                     "e-mail": "email", "linkedin": "linkedin_url", "linkedin url": "linkedin_url",
+                     "contact": "contact_name", "contact name": "contact_name", "name": "contact_name",
+                     "notes": "note", "reason": "note"}
+NO_VALUES = {"", "none", "no", "n/a", "na", "null", "nil", "-"}
 # furthest stage a lead reached, weakest first
 OUTCOME_RANK = {"not_contacted": 0, "contacted": 1, "replied": 2, "meeting": 3,
                 "qualified": 4, "won": 5}
@@ -214,44 +229,221 @@ def load_json(path, what="file"):
     if not os.path.exists(path):
         raise SdrError(f"{what} not found: {path}")
     try:
-        with open(path, encoding="utf-8-sig") as fh:
-            return json.load(fh)
+        return json.loads(read_text(path))
     except json.JSONDecodeError as exc:
         raise SdrError(f"{what} is not valid JSON ({path}): {exc}")
 
 
+def read_text(path):
+    """A file as text, whatever saved it: UTF-8, UTF-16 (PowerShell, Excel) or a legacy code page."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    lines = []
+    for line in raw.split(b"\n"):  # one cell typed in Excel and saved as "ANSI" must not lose the file
+        for encoding in ("utf-8", "cp1256", "latin-1"):
+            try:
+                lines.append(line.decode(encoding))
+                break
+            except UnicodeDecodeError:
+                continue
+    return "\n".join(lines).lstrip("\ufeff")
+
+
+def write_file(path, write, bom=False):
+    """Write to a temporary file and swap it in, so an interrupted run cannot leave half a file."""
+    temp = path + ".tmp"
+    with open(temp, "w", encoding="utf-8-sig" if bom else "utf-8", newline="") as fh:
+        write(fh)
+    os.replace(temp, path)
+
+
 def save_json(path, data):
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
+    write_file(path, lambda fh: fh.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n"))
 
 
 def load_config(ws):
     cfg = load_json(ws_path(ws, "config.json"), "config.json")
     if not isinstance(cfg, dict):
         raise SdrError("config.json must be a JSON object")
+    wrong = shape_errors(cfg)
+    if wrong:
+        more = f" (and {len(wrong) - 4} more)" if len(wrong) > 4 else ""
+        raise SdrError("config.json has values of the wrong kind: " + "; ".join(wrong[:4]) + more)
     return cfg
+
+
+def shape_errors(cfg):
+    """Values of the wrong kind in config.json, said in words before they crash a run."""
+    errors = []
+
+    def get(path):
+        node = cfg
+        for part in path.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        return node
+
+    def number(label, value):
+        if value in (None, ""):
+            return
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            errors.append(f"{label} must be a number, not {json.dumps(value, ensure_ascii=False)}")
+
+    objects = ("company", "markets", "locale", "goals", "goals.monthly", "scoring", "scoring.fit",
+               "scoring.timing", "scoring.timing.signals", "scoring.reach", "scoring.reach.points",
+               "scoring.tiers", "scoring.tiers.hot", "scoring.tiers.warm", "dedupe", "dmu", "routing",
+               "tools", "budget", "budget.daily_credit_caps", "budget.stop_when_remaining_below",
+               "crm", "crm.task_due_days", "notifications", "schedule", "storage", "setup",
+               "setup.steps", "anti_icp")
+    lists = ("team", "scoring.fit.criteria", "locale.work_days", "locale.holidays",
+             "markets.countries", "anti_icp.hard", "anti_icp.soft", "dmu.deliverable_roles",
+             "scoring.tiers.hot.roles", "scoring.tiers.hot.requires_signal_types",
+             "notifications.recipients")
+    for path in objects:
+        if get(path) is not None and not isinstance(get(path), dict):
+            errors.append(f"{path} must be an object ({{...}}), not "
+                          f"{json.dumps(get(path), ensure_ascii=False)[:40]}")
+    for path in lists:
+        if get(path) is not None and not isinstance(get(path), list):
+            errors.append(f"{path} must be a list ([...]), not "
+                          f"{json.dumps(get(path), ensure_ascii=False)[:40]}")
+    if errors:
+        return errors
+    for path in ("goals.monthly.hot", "goals.monthly.warm", "goals.max_daily_multiplier",
+                 "goals.sourcing_multiplier", "scoring.fit.max", "scoring.timing.max",
+                 "scoring.reach.max", "scoring.tiers.hot.min_score", "scoring.tiers.warm.min_score",
+                 "scoring.tiers.hot.or_signal_count", "dedupe.max_contacts_per_account",
+                 "dedupe.account_cooldown_days", "dedupe.nurture_recheck_days",
+                 "dedupe.disqualified_recheck_days", "crm.task_due_days.hot",
+                 "crm.task_due_days.warm"):
+        number(path, get(path))
+    for i, crit in enumerate(get("scoring.fit.criteria") or []):
+        if not isinstance(crit, dict):
+            errors.append(f"scoring.fit.criteria[{i}] must be an object with id, weight and must_have")
+        else:
+            number(f"scoring.fit.criteria[{crit.get('id', i)}].weight", crit.get("weight"))
+    for kind, spec in (get("scoring.timing.signals") or {}).items():
+        if not isinstance(spec, dict):
+            errors.append(f'scoring.timing.signals.{kind} must be an object like '
+                          '{"points": 20, "window_days": 90}')
+        else:
+            number(f"scoring.timing.signals.{kind}.points", spec.get("points"))
+            number(f"scoring.timing.signals.{kind}.window_days", spec.get("window_days"))
+    for key, value in (get("scoring.reach.points") or {}).items():
+        number(f"scoring.reach.points.{key}", value)
+    for key in ("daily_credit_caps", "stop_when_remaining_below"):
+        for tool, value in (get("budget." + key) or {}).items():
+            number(f"budget.{key}.{tool}", value)
+    for i, member in enumerate(cfg.get("team") or []):
+        if not isinstance(member, dict):
+            errors.append(f'team[{i}] must be an object like {{"name": "...", "email": "..."}}, '
+                          f"not {json.dumps(member, ensure_ascii=False)[:40]}")
+            continue
+        who = member.get("name") or i
+        number(f"team[{who}].weight", member.get("weight"))
+        number(f"team[{who}].max_per_day", member.get("max_per_day"))
+        segments = member.get("segments")
+        if segments is not None and not isinstance(segments, dict):
+            errors.append(f"team[{who}].segments must be an object")
+        for key, value in (segments or {}).items() if isinstance(segments, dict) else []:
+            if value is not None and not isinstance(value, list):
+                errors.append(f"team[{who}].segments.{key} must be a list, e.g. "
+                              f"[{json.dumps(value, ensure_ascii=False)}]")
+    return errors
+
+
+def as_number(value):
+    """Credits as a number, however the run wrote them down."""
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, dict):
+        return sum(as_number(v) for v in value.values())
+    try:
+        return float(str(value).strip())
+    except ValueError:
+        return 0
+
+
+def norm_outcome(text):
+    """What a rep typed in the outcome column, as one of the stages stats counts."""
+    key = re.sub(r"[^\w]+", "_", fold_arabic(str(text or "").strip().lower())).strip("_")
+    if not key or key in OUTCOME_RANK or key == "disqualified":
+        return key
+    stages = (("disqualified", ("disqual", "unqualified", "not_a_fit", "not_fit", "bad_fit", "مرفوض",
+                                "مش_مناسب", "غير_مناسب")),
+              ("won", ("won", "signed", "customer", "تم_البيع", "اتقفل", "تعاقد")),
+              ("qualified", ("qualified", "opportunity", "proposal", "عرض_سعر")),
+              ("meeting", ("meeting", "demo", "booked", "اجتماع", "ميتنج", "موعد")),
+              ("replied", ("repl", "respon", "interested", "رد")),
+              ("not_contacted", ("not_contacted", "no_contact", "not_yet")),
+              ("contacted", ("contact", "called", "emailed", "reached", "no_answer", "attempt",
+                             "تواصل", "اتصال", "اتصل")))
+    for stage, marks in stages:
+        if any(fold_arabic(mark) in key for mark in marks):
+            return stage
+    return key
+
+
+def csv_delimiter(text):
+    """Comma, semicolon (Excel's separator in many locales) or tab, judged from the header row."""
+    first = text.split("\n", 1)[0]
+    return max((",", ";", "\t"), key=lambda d: (first.count(d), d == ","))
+
+
+def csv_is_plain(path):
+    """True when the file is comma-separated UTF-8, the form this script writes."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+    return csv_delimiter(text) == ","
 
 
 def read_csv(path):
     if not os.path.exists(path):
         return []
-    with open(path, encoding="utf-8-sig", newline="") as fh:
-        return [
-            {k.strip().lower(): (v or "").strip() for k, v in row.items()
-             if isinstance(k, str) and isinstance(v, (str, type(None)))}
-            for row in csv.DictReader(fh)
-        ]
+    text = read_text(path)
+    return [
+        {k.strip().lower(): (v or "").strip() for k, v in row.items()
+         if isinstance(k, str) and isinstance(v, (str, type(None)))}
+        for row in csv.DictReader(io.StringIO(text, newline=""), delimiter=csv_delimiter(text))
+    ]
 
 
 def csv_header(path):
     if not os.path.exists(path) or os.path.getsize(path) == 0:
         return []
-    with open(path, encoding="utf-8-sig", newline="") as fh:
-        return [h.strip().lower() for h in next(csv.reader(fh), [])]
+    text = read_text(path)
+    return [h.strip().lower() for h in
+            next(csv.reader(io.StringIO(text, newline=""), delimiter=csv_delimiter(text)), [])]
 
 
-def update_csv(path, key, columns, changes):
+def safe_cell(value):
+    """A cell a spreadsheet would run as a formula is stored as text instead."""
+    text = str(value) if value is not None else ""
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r") and not re.fullmatch(r"[+-]?[\d\s().-]+", text):
+        return "'" + text
+    return text
+
+
+def write_csv(path, fields, rows, bom=False):
+    def write(fh):
+        writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    write_file(path, write, bom)
+
+
+def update_csv(path, key, columns, changes, bom=False):
     """Overwrite `columns` on the rows whose `key` is in `changes`. Other columns are untouched."""
     header = csv_header(path)
     if not header or not changes:
@@ -261,43 +453,46 @@ def update_csv(path, key, columns, changes):
         new = changes.get(row.get(key))
         if new and row.get("date") == new.get("date"):
             for col in columns:
-                if col in header and col in new and row.get(col, "") != new[col]:
-                    row[col] = new[col]
+                if col in header and col in new and row.get(col, "") != safe_cell(new[col]):
+                    row[col] = safe_cell(new[col])
                     touched += 1
     if touched:
-        with open(path, "w", encoding="utf-8", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=header, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(rows)
+        write_csv(path, header, rows, bom)
     return touched
 
 
-def append_csv(path, fields, rows):
-    """Append rows. A file written with an older set of columns is upgraded first."""
+def append_csv(path, fields, rows, bom=False):
+    """Add rows. A file with older columns, or one a spreadsheet re-saved with another
+    separator or encoding, is brought back to this script's form first, keeping every column."""
     header = csv_header(path)
-    if header and header != list(fields):
-        old_rows = read_csv(path)
-        fields = list(fields) + [h for h in header if h and h not in fields]
-        with open(path, "w", encoding="utf-8", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(old_rows)
-    with open(path, "a", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
-        if not header:
-            writer.writeheader()
-        for row in rows:
-            writer.writerow(row)
+    if header and len(set(header) & set(fields)) < 3:
+        raise SdrError(f"{os.path.basename(path)} has a header row this script does not recognise "
+                       f"({', '.join(header[:4])}...). Restore the header ({', '.join(fields[:5])}, "
+                       "...) or the file from a backup; nothing was written")
+    old_rows = read_csv(path) if header else []
+    fields = list(fields) + [h for h in header if h and h not in fields]
+    rows = [{k: safe_cell(v) for k, v in row.items()} for row in rows]
+    if not rows and header and header == fields and csv_is_plain(path):
+        return
+    write_csv(path, fields, old_rows + rows, bom)
 
 
 def load_candidates(path):
     data = load_json(path, "input")
     if isinstance(data, dict):
-        merged = []
-        for key in ("candidates", "leads", "enrich_these", "deliver", "held", "nurture"):
-            if isinstance(data.get(key), list):
-                merged.extend(data[key])
-        data = merged
+        keys = ("candidates", "leads", "people", "companies", "enrich_these", "deliver", "held",
+                "waiting", "nurture")
+        if any(isinstance(data.get(key), list) for key in keys):
+            merged = []
+            for key in keys:
+                if isinstance(data.get(key), list):
+                    merged.extend(data[key])
+            data = merged
+        elif any(data.get(k) for k in ("company", "domain", "contact_name", "email", "linkedin_url")):
+            data = [data]  # one record, not wrapped in a list
+        else:
+            raise SdrError("input holds no candidates: expected a JSON list of records, or an object "
+                           f"with one of these lists: {', '.join(keys)}")
     if not isinstance(data, list):
         raise SdrError("input must be a JSON list of candidate objects")
     bad = [i for i, c in enumerate(data) if not isinstance(c, dict)]
@@ -366,9 +561,16 @@ def norm_linkedin(value):
         return ""
     text = str(value).strip().lower()
     text = re.sub(r"^[a-z]+://", "", text)
-    text = re.sub(r"^([a-z]{2,3}\.)?linkedin\.com", "linkedin.com", text)
+    text = re.sub(r"^([a-z]{1,6}\.)?linkedin\.com", "linkedin.com", text)
     text = text.split("?")[0].split("#")[0].rstrip("/")
+    # linkedin.com/in/name/ar is the same profile shown in another language
+    text = re.sub(r"^(linkedin\.com/(?:in|pub|company)/[^/]+)/[a-z]{2}(?:[-_][a-z]{2})?$", r"\1", text)
     return text if text.startswith("linkedin.com/") else ""
+
+
+def norm_role(value):
+    """'Economic Buyer' and 'decision-maker' are the roles economic_buyer and decision_maker."""
+    return re.sub(r"[\s-]+", "_", str(value or "").strip().lower())
 
 
 def norm_country(value):
@@ -393,8 +595,15 @@ def direct_phone(cand):
 
 
 def is_generic_mailbox(email):
-    local = norm_email(email).split("@")[0]
-    return bool(local) and re.sub(r"[^a-z-]", "", local) in GENERIC_MAILBOXES
+    local = re.sub(r"\d+", "", norm_email(email).split("@")[0])
+    return bool(local) and (local in GENERIC_MAILBOXES
+                            or re.sub(r"[-_]", "", local) in GENERIC_MAILBOXES)
+
+
+def guessed_email(cand):
+    """The status says the address was built from a pattern, not found."""
+    status = str(cand.get("email_status") or "").strip().lower()
+    return any(mark in status for mark in GUESSED_MARKS)
 
 
 def lookup_failed(cand):
@@ -412,7 +621,7 @@ def email_state(cand):
     """(email, state): verified, accept_all, unverified, generic, invalid, none."""
     email = norm_email(cand.get("email"))
     status = re.sub(r"[\s-]+", "_", str(cand.get("email_status") or "").strip().lower())
-    if not email:
+    if not email or guessed_email(cand):
         return "", "none"
     if status in INVALID_WORDS:
         return "", "invalid"
@@ -472,6 +681,8 @@ def title_is_excluded(cfg, title):
 
 def candidate_domain(cand):
     domain = norm_domain(cand.get("domain") or cand.get("website"))
+    if domain in FREE_MAIL:
+        domain = ""  # a mail provider is nobody's company
     if not domain:
         mail_domain = norm_domain(norm_email(cand.get("email")))
         if mail_domain and mail_domain not in FREE_MAIL:
@@ -519,16 +730,19 @@ def name_tokens(name):
     return [t for t in re.split(r"[^a-z]+", text.lower()) if len(t) >= 3]
 
 
-def matches_mailbox(name, local):
-    """Could `local` (the part before @) be this person's own address?"""
+def matches_mailbox(name, local, strict=False):
+    """Could `local` (the part before @) be this person's own address? `strict` asks for the
+    whole address to fit the name, for someone who already has another address."""
     tokens = name_tokens(name)
     if not tokens:
         return False
     parts = [p for p in re.split(r"[^a-z]+", local.lower()) if p]
     joined = "".join(parts)
     first, last = tokens[0], tokens[-1]
-    return (any(p in tokens for p in parts if len(p) >= 3)
-            or joined in (first + last, last + first, first[0] + last, first + last[0]))
+    whole = joined in (first + last, last + first, first[0] + last, first + last[0])
+    if strict:
+        return whole or (len(parts) >= 2 and all(p in tokens for p in parts))
+    return whole or any(p in tokens for p in parts if len(p) >= 3)
 
 
 # --------------------------------------------------------------------------
@@ -620,8 +834,15 @@ def load_state(ws, name):
 
 
 def month_rows(ledger, day):
-    prefix = day.strftime("%Y-%m")
-    return [r for r in ledger if r.get("date", "").startswith(prefix)]
+    """This month's rows up to `day`, so a report rebuilt for an earlier day says what it said then."""
+    prefix, last = day.strftime("%Y-%m"), day.isoformat()
+    return [r for r in ledger if r.get("date", "").startswith(prefix) and r.get("date", "")[:10] <= last]
+
+
+def setting(section, key, default):
+    """A number from config.json where 0 is a real answer, not "use the default"."""
+    value = (section or {}).get(key)
+    return default if value in (None, "") else value
 
 
 def has_crm(cfg):
@@ -728,6 +949,42 @@ def compute_quota(cfg, ledger, day):
 # dedupe
 # --------------------------------------------------------------------------
 
+def read_exclusions(ws):
+    """exclusions.csv with the column names a CRM export uses mapped to this script's."""
+    rows = []
+    for row in read_csv(ws_path(ws, "exclusions.csv")):
+        fixed = {}
+        for key, value in row.items():
+            fixed.setdefault(EXCLUSION_ALIASES.get(key, key), value)
+        rows.append(fixed)
+    return rows
+
+
+def parent_domains(domain):
+    """careers.acme.test is also acme.test: a client's subdomain is still the client."""
+    parts = str(domain or "").split(".")
+    return [".".join(parts[i:]) for i in range(max(1, len(parts) - 1))] if domain else []
+
+
+def is_source(value):
+    """A link, or tool:<name>. "n/a", "unknown" or a sentence is not where a fact came from."""
+    return bool(re.match(r"^(tool:\S+|(https?://)?[\w-]+(\.[\w-]+)+([/?#]\S*)?)$",
+                         str(value or "").strip(), re.I))
+
+
+def as_list(value):
+    if isinstance(value, str):
+        return [] if value.strip().lower() in NO_VALUES else [value]
+    return list(value) if isinstance(value, (list, tuple, set)) else []
+
+
+def as_bool(value):
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower() if isinstance(value, str) else ""
+    return True if text in ("true", "yes", "y") else False if text in ("false", "no", "n") else None
+
+
 def build_exclusion_index(ws):
     """Company-level and person-level exclusions.
 
@@ -738,8 +995,8 @@ def build_exclusion_index(ws):
     """
     index = {"email": {}, "domain": {}, "name": {}, "linkedin": {}, "person": {},
              "dnc_locals": {}, "dnc_accounts": set(), "name_only": {}}
-    for row in read_csv(ws_path(ws, "exclusions.csv")):
-        kind = row.get("type") or "excluded"
+    for row in read_exclusions(ws):
+        kind = str(row.get("type") or "excluded").strip().lower()
         email = norm_email(row.get("email"))
         domain = norm_domain(row.get("domain")) or (
             norm_domain(email) if email and norm_domain(email) not in FREE_MAIL else "")
@@ -785,12 +1042,14 @@ def exclusion_reason(index, cand):
         key = person_key(cand.get("contact_name"), account)
         if key and key in index["person"]:
             return f"excluded_{index['person'][key]}: this person is on the exclusion list"
-    if domain and domain in index["domain"]:
-        return f"excluded_{index['domain'][domain]}: domain is on the exclusion list"
+    for listed in parent_domains(domain):
+        if listed in index["domain"]:
+            return f"excluded_{index['domain'][listed]}: domain is on the exclusion list"
     mail_domain = norm_domain(email) if email else ""
-    if mail_domain and mail_domain not in FREE_MAIL and mail_domain in index["domain"]:
-        return (f"excluded_{index['domain'][mail_domain]}: the email address is on the domain of "
-                f"an excluded company ({mail_domain})")
+    for listed in parent_domains(mail_domain) if mail_domain not in FREE_MAIL else []:
+        if listed in index["domain"]:
+            return (f"excluded_{index['domain'][listed]}: the email address is on the domain of "
+                    f"an excluded company ({listed})")
     if name and name in index["name"]:
         return f"excluded_{index['name'][name]}: company is on the exclusion list"
     if name:
@@ -803,27 +1062,53 @@ def exclusion_reason(index, cand):
             if short != long_ and long_[:len(short)] == short and len("".join(short)) >= 5:
                 return (f"excluded_{kind}_probable: name matches '{listed}' on the exclusion list, "
                         "which has no domain; add the domain there if this is a different company")
-    if not email and domain in index["dnc_locals"]:
-        for local in index["dnc_locals"][domain]:
-            if matches_mailbox(cand.get("contact_name"), local):
+    # Someone who asked not to be contacted is still that person under a second address.
+    for listed in parent_domains(domain):
+        for local in index["dnc_locals"].get(listed, []):
+            if matches_mailbox(cand.get("contact_name"), local, strict=bool(email)):
                 return (f"excluded_dnc_probable: name matches the do-not-contact address "
-                        f"{local}@{domain}; do not reveal or deliver without a human check")
+                        f"{local}@{listed}; do not reveal or deliver without a human check")
     return None
 
 
-def new_signal_since(cand, since):
-    """A sourced, dated signal newer than `since` reopens a company."""
+def new_signal_since(cand, since, cfg=None, day=None):
+    """A sourced, dated signal newer than `since` reopens a company. With `cfg` and `day` it
+    must also be one the scorer would count: a known type, not dated in the future."""
+    known = None if cfg is None else \
+        set(((cfg.get("scoring") or {}).get("timing") or {}).get("signals") or {})
     for sig in cand.get("signals") or []:
-        if isinstance(sig, dict) and str(sig.get("source_url") or "").strip():
+        if isinstance(sig, dict) and is_source(sig.get("source_url")):
             when = parse_date(sig.get("date"))
+            if known is not None and sig.get("type") not in known:
+                continue
+            if when and day and (when - day).days > 1:
+                continue
             if when and (since is None or when > since):
                 return True
     return False
 
 
-def something_new(cand, row):
+def facts_stamp(cand):
+    """Changes when the answers a company was rejected on change."""
+    facts = json.dumps([cand.get("fit"), cand.get("anti_icp"), cand.get("anti_icp_soft")],
+                       sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha1(facts.encode("utf-8")).hexdigest()[:10]
+
+
+def account_keys(domain, name, lookup=False):
+    """The keys a company is filed under. A name matches a name only when one side has no
+    domain, so two companies that share a name and have different domains stay apart."""
+    keys = ["d:" + domain] if domain else []
+    if name and lookup:
+        keys.append(("nx:" if domain else "n:") + name)
+    elif name:
+        keys += ["n:" + name] + ([] if domain else ["nx:" + name])
+    return keys
+
+
+def something_new(cand, row, cfg=None, day=None):
     """Has this person gained a signal or a contact route since the ledger row was written?"""
-    if new_signal_since(cand, parse_date(row.get("date"))):
+    if new_signal_since(cand, parse_date(row.get("date")), cfg, day):
         return True
     if email_state(cand)[1] not in ("none", "invalid") and not norm_email(row.get("email")):
         return True
@@ -839,46 +1124,71 @@ def model_stamp(cfg):
 def dedupe(cfg, ws, candidates, day):
     rules = cfg.get("dedupe") or {}
     max_per_account = int(rules.get("max_contacts_per_account") or 2)
-    cooldown = int(rules.get("account_cooldown_days") or 90)
-    recheck = int(rules.get("nurture_recheck_days") or 30)
+    cooldown = int(setting(rules, "account_cooldown_days", 90))
+    recheck = int(setting(rules, "nurture_recheck_days", 30))
     index = build_exclusion_index(ws)
     seen_cache = load_state(ws, "seen.json")
     stamp = model_stamp(cfg)
 
     delivered_ids, recent_nurture, account_counts = set(), {}, {}
     delivered_contacts, last_delivery, nurture_accounts, known = set(), {}, {}, {}
+    domains_of = {}
     for row in load_ledger(ws):
         row_day = parse_date(row.get("date"))
         age = (day - row_day).days if row_day else 0
-        tier = row.get("tier")
-        account = norm_domain(row.get("domain")) or norm_company(row.get("company"))
+        tier = str(row.get("tier") or "").strip().lower()
+        row_domain, row_name = norm_domain(row.get("domain")), norm_company(row.get("company"))
+        keys = account_keys(row_domain, row_name)
+        if row_domain and row_name:
+            domains_of.setdefault(row_name, set()).add(row_domain)
         if tier in DELIVERED_TIERS:
             delivered_ids.add(row.get("lead_id"))
             for key in (norm_email(row.get("email")), norm_linkedin(row.get("linkedin_url")),
-                        person_key(row.get("contact_name"), account)):
+                        person_key(row.get("contact_name"), row_domain),
+                        person_key(row.get("contact_name"), row_name)):
                 if key:
                     delivered_contacts.add(key)
-            if account and age <= cooldown:
-                account_counts[account] = account_counts.get(account, 0) + 1
-                known.setdefault(account, []).append(row.get("contact_name") or row.get("email"))
-                if row_day and (account not in last_delivery or row_day > last_delivery[account]):
-                    last_delivery[account] = row_day
+            if age <= cooldown:
+                for key in keys:
+                    account_counts[key] = account_counts.get(key, 0) + 1
+                    known.setdefault(key, []).append(row.get("contact_name") or row.get("email"))
+                    if row_day and (key not in last_delivery or row_day > last_delivery[key]):
+                        last_delivery[key] = row_day
         elif tier == "nurture" and age <= recheck:
             # A row with no email and no failed lookup was never looked up: it does not block.
             if norm_email(row.get("email")) or lookup_failed(row) or str(row.get("phone") or "").strip():
                 recent_nurture[row.get("lead_id")] = row
-            if account and row_day:
-                nurture_accounts[account] = row_day
+            for key in keys if row_day else []:
+                nurture_accounts[key] = max(row_day, nurture_accounts.get(key, row_day))
 
-    kept, dropped, seen = [], [], set()
-    for cand in candidates:
-        cand = dict(cand)
+    # The same company written once with its domain and once without is one company: give the
+    # record without one the domain, when the name points to exactly one.
+    batch = [dict(c) for c in candidates]
+    for cand in batch:
+        if candidate_domain(cand) and norm_company(cand.get("company")):
+            domains_of.setdefault(norm_company(cand.get("company")), set()).add(candidate_domain(cand))
+    for cand in batch:
+        found = domains_of.get(norm_company(cand.get("company"))) or ()
+        if not candidate_domain(cand) and len(found) == 1:
+            cand["domain"] = next(iter(found))
+
+    kept, dropped, seen, seen_contacts = [], [], set(), set()
+    for cand in batch:
         cand["lead_id"] = lead_id(cand)
         email = norm_email(cand.get("email"))
         linkedin = norm_linkedin(cand.get("linkedin_url"))
         domain = candidate_domain(cand)
         name = norm_company(cand.get("company"))
         account = domain or name
+        look = account_keys(domain, name, lookup=True)
+        count = max([account_counts.get(k, 0) for k in look] or [0])
+        last = max([last_delivery[k] for k in look if k in last_delivery], default=None)
+        shelved_on = max([nurture_accounts[k] for k in look if k in nurture_accounts], default=None)
+        people_here = []
+        for key in look:
+            people_here += [p for p in known.get(key, []) if p not in people_here]
+        contacts = {k for k in (email, linkedin, person_key(cand.get("contact_name"), domain),
+                                person_key(cand.get("contact_name"), name)) if k}
         company_only = is_company_only(cand)
         remembered = seen_cache.get(account) if company_only and account else None
         reason = exclusion_reason(index, cand)
@@ -886,31 +1196,29 @@ def dedupe(cfg, ws, candidates, day):
             pass
         elif not account and not email and not linkedin:
             reason = "no_identity: needs a company, domain, email or LinkedIn URL"
-        elif (cand["lead_id"] in delivered_ids or email in delivered_contacts
-              or linkedin in delivered_contacts
-              or person_key(cand.get("contact_name"), account) in delivered_contacts):
+        elif cand["lead_id"] in delivered_ids or contacts & delivered_contacts:
             reason = "already_delivered: this person is already in the ledger"
-        elif cand["lead_id"] in recent_nurture and not something_new(cand, recent_nurture[cand["lead_id"]]):
+        elif cand["lead_id"] in recent_nurture \
+                and not something_new(cand, recent_nurture[cand["lead_id"]], cfg, day):
             reason = (f"recently_evaluated: scored below warm in the last {recheck} days; looked at "
                       "again on a newer sourced signal or a newly found email or phone")
-        elif cand["lead_id"] in seen:
+        elif cand["lead_id"] in seen or contacts & seen_contacts:
             reason = "duplicate_in_batch"
-        elif account and account_counts.get(account, 0) >= max_per_account:
+        elif account and count >= max_per_account:
             reason = (f"account_cap: {max_per_account} contacts already delivered "
                       f"for this company in the last {cooldown} days")
-        elif company_only and account in last_delivery \
-                and not new_signal_since(cand, last_delivery[account]):
-            reason = (f"account_in_cooldown: {account_counts.get(account, 0)} contact(s) delivered, "
-                      f"last on {last_delivery[account].isoformat()}; reopened only by a newer sourced signal")
-        elif company_only and account in nurture_accounts \
-                and not new_signal_since(cand, nurture_accounts[account]):
+        elif company_only and last and not new_signal_since(cand, last, cfg, day):
+            reason = (f"account_in_cooldown: {count} contact(s) delivered, "
+                      f"last on {last.isoformat()}; reopened only by a newer sourced signal")
+        elif company_only and shelved_on and not new_signal_since(cand, shelved_on, cfg, day):
             reason = (f"recently_evaluated: scored below warm on "
-                      f"{nurture_accounts[account].isoformat()}; rechecked after {recheck} days "
+                      f"{shelved_on.isoformat()}; rechecked after {recheck} days "
                       "or on a newer sourced signal")
         elif remembered and parse_date(remembered.get("until")) and day <= parse_date(remembered["until"]) \
                 and remembered.get("date") != day.isoformat() \
                 and remembered.get("model") in (None, stamp) \
-                and not new_signal_since(cand, parse_date(remembered.get("date"))):
+                and remembered.get("facts") in (None, facts_stamp(cand)) \
+                and not new_signal_since(cand, parse_date(remembered.get("date")), cfg, day):
             reason = (f"recently_rejected: {remembered.get('reason')} "
                       f"(on {remembered.get('date')}, rechecked after {remembered.get('until')})")
         if reason:
@@ -918,29 +1226,30 @@ def dedupe(cfg, ws, candidates, day):
                             "contact_name": cand.get("contact_name"), "reason": reason})
             continue
         seen.add(cand["lead_id"])
+        seen_contacts |= contacts
         if domain and not cand.get("domain"):
             cand["domain"] = domain
         notes = []
-        if account in index["dnc_accounts"]:
+        if {domain, name} & index["dnc_accounts"] - {""}:
             notes.append("account_has_do_not_contact_person")
-        if account in known:
-            cand["already_delivered_here"] = known[account]
-            cand["contact_slots_left"] = max(0, max_per_account - len(known[account]))
+        if people_here:
+            cand["already_delivered_here"] = people_here
+            cand["contact_slots_left"] = max(0, max_per_account - len(people_here))
             notes.append("account_reopened_by_new_signal")
         if notes:
             cand["account_notes"] = notes
         if account:
-            cand["_slots"] = max(0, max_per_account - account_counts.get(account, 0))
+            cand["_slots"] = max(0, max_per_account - count)
         kept.append(cand)
     return kept, dropped
 
 
 def role_rank(cfg, lead):
     dmu = cfg.get("dmu") or {}
-    order = [str(dmu.get("approach_first") or "").lower()] + \
-        [str(r).lower() for r in (dmu.get("deliverable_roles") or [])] + ROLE_ORDER
+    order = [norm_role(dmu.get("approach_first"))] + \
+        [norm_role(r) for r in (dmu.get("deliverable_roles") or [])] + ROLE_ORDER
     order = [r for i, r in enumerate(order) if r and r not in order[:i]]
-    role = str(lead.get("dmu_role") or "").lower()
+    role = norm_role(lead.get("dmu_role"))
     return order.index(role) if role in order else len(order)
 
 
@@ -950,7 +1259,7 @@ def apply_account_cap(cfg, leads):
     # One person per role before a second person in the same role.
     nth, seen_roles = {}, {}
     for lead in sorted(leads, key=lambda l: (l["tier"] != "hot", -float(l["score"]))):
-        key = (account_key(lead), str(lead.get("dmu_role") or "").lower())
+        key = (account_key(lead), norm_role(lead.get("dmu_role")))
         nth[lead["lead_id"]] = seen_roles.get(key, 0)
         seen_roles[key] = seen_roles.get(key, 0) + 1
     ranked = sorted(leads, key=lambda l: (l["tier"] != "hot", nth[l["lead_id"]],
@@ -1001,7 +1310,12 @@ def score_candidate(cfg, cand, day, stage="full"):
     # Fit: how closely the company matches the ICP.
     criteria = fit_cfg.get("criteria") or []
     fit_max = float(fit_cfg.get("max") or 50)
-    answers = cand.get("fit") or {}
+    answers = cand.get("fit")
+    if not isinstance(answers, dict):
+        if answers:
+            flags.append("fit_is_not_an_object_ignored")  # expected {"criterion_id": true/false}
+        answers = {}
+    answers = {key: as_bool(value) for key, value in answers.items()}
     total_weight = sum(float(c.get("weight") or 0) for c in criteria) or 1.0
     earned, failed_must, unknown_must = 0.0, [], []
     for crit in criteria:
@@ -1018,8 +1332,8 @@ def score_candidate(cfg, cand, day, stage="full"):
     rules = cfg.get("anti_icp") or {}
     known_soft = {str(r).strip().lower() for r in (rules.get("soft") or [])}
     known_hard = {str(r).strip().lower() for r in (rules.get("hard") or [])}
-    named = [str(a).strip() for a in (cand.get("anti_icp") or []) if str(a).strip()]
-    named_soft = [str(a).strip() for a in (cand.get("anti_icp_soft") or []) if str(a).strip()]
+    named = [str(a).strip() for a in as_list(cand.get("anti_icp")) if str(a).strip()]
+    named_soft = [str(a).strip() for a in as_list(cand.get("anti_icp_soft")) if str(a).strip()]
     # config.json decides which rules are hard; a rule it does not list is treated as hard.
     anti = [a for a in named if a.lower() not in known_soft] + \
            [a for a in named_soft if a.lower() in known_hard]
@@ -1031,8 +1345,8 @@ def score_candidate(cfg, cand, day, stage="full"):
 
     # Timing: evidence that now is a good moment. No source, no points.
     signal_cfg = timing_cfg.get("signals") or {}
-    timing_max = float(timing_cfg.get("max") or 30)
-    best, fresh, top, counted, fresh_kinds = {}, False, None, set(), set()
+    timing_max = float(setting(timing_cfg, "max", 30))
+    best, fresh, top, top_rank, counted, fresh_kinds = {}, False, None, None, set(), set()
     for sig in cand.get("signals") or []:
         if not isinstance(sig, dict):
             continue
@@ -1043,6 +1357,9 @@ def score_candidate(cfg, cand, day, stage="full"):
             continue
         if not str(sig.get("source_url") or "").strip():
             flags.append(f"signal_without_source_ignored:{kind}")
+            continue
+        if not is_source(sig.get("source_url")):
+            flags.append(f"signal_source_is_not_a_link_ignored:{kind}")
             continue
         points = float(spec.get("points") or 0)
         window = spec.get("window_days")
@@ -1068,8 +1385,8 @@ def score_candidate(cfg, cand, day, stage="full"):
         if is_fresh:
             fresh_kinds.add(str(kind).lower())
         fresh = fresh or is_fresh
-        if top is None or value > top[0]:
-            top = (value, sig)
+        if top is None or (is_fresh, value) > top_rank:  # the dated event is the one a rep quotes
+            top, top_rank = (value, sig), (is_fresh, value)
     timing_points = round(float(min(timing_max, sum(best.values()))), 1)
 
     # Reach: can a rep actually get hold of this person?
@@ -1109,9 +1426,9 @@ def score_candidate(cfg, cand, day, stage="full"):
                  or (bool(hot.get("accept_catch_all")) and state == "accept_all"))
     if has_phone and not direct_phone(cand):
         flags.append("phone_type_unknown_not_counted_as_direct")
-    role = str(cand.get("dmu_role") or "").strip().lower()
-    hot_roles = [str(r).lower() for r in (hot.get("roles") or [])]
-    deliverable = [str(r).lower() for r in
+    role = norm_role(cand.get("dmu_role"))
+    hot_roles = [norm_role(r) for r in (hot.get("roles") or [])]
+    deliverable = [norm_role(r) for r in
                    ((cfg.get("dmu") or {}).get("deliverable_roles") or [])]
     bad_title = title_is_excluded(cfg, cand.get("title"))
 
@@ -1184,6 +1501,11 @@ def score_candidate(cfg, cand, day, stage="full"):
     })
     if state != "none":
         result["email_status"] = "not_found" if state == "invalid" else state
+    if state == "invalid" or guessed_email(cand):
+        result["email"] = ""  # an address that failed, or was built from a pattern, is not kept
+        if guessed_email(cand):
+            flags.append("guessed_email_discarded")
+            result["email_status"] = ""
     if stage != "fit":
         # the most this person could score with a perfect contact route
         result["best_possible"] = num(fit_points + timing_points + reach_max)
@@ -1402,6 +1724,14 @@ def cmd_validate(args):
                 budget.get("daily_credit_caps") or budget.get("stop_when_remaining_below")):
             warnings.append("budget has no daily_credit_caps or stop_when_remaining_below: "
                             "nothing limits credit spend in an unattended run")
+        dated = [("locale.holidays", h) for h in (cfg.get("locale") or {}).get("holidays") or []]
+        if str((cfg.get("goals") or {}).get("start_date") or "").strip():
+            dated.append(("goals.start_date", cfg["goals"]["start_date"]))
+        for where, entry in dated:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(entry).strip()) or not parse_date(entry):
+                errors.append(f"{where}: '{entry}' is not a date the script reads. Write YYYY-MM-DD"
+                              + (", one entry per day (a range is one entry for each day)"
+                                 if where == "locale.holidays" else ""))
         zone = (cfg.get("locale") or {}).get("timezone")
         if not zone:
             warnings.append("locale.timezone is empty: 'today' will be computed in UTC")
@@ -1524,8 +1854,19 @@ def cmd_validate(args):
             if in_cfg - in_icp:
                 warnings.append(f"title keywords in config.json dmu.exclude_title_keywords that "
                                 f"icp.md does not list: {sorted(in_cfg - in_icp)}")
-    rows = read_csv(ws_path(ws, "exclusions.csv"))
-    header = csv_header(ws_path(ws, "exclusions.csv"))
+    rows = read_exclusions(ws)
+    header = [EXCLUSION_ALIASES.get(h, h) for h in csv_header(ws_path(ws, "exclusions.csv"))]
+    unreadable = [r for r in rows if not any(r.get(k) for k in ("company", "domain", "email",
+                                                               "linkedin_url", "contact_name"))]
+    if unreadable:
+        errors.append(f"exclusions.csv: {len(unreadable)} of {len(rows)} row(s) have no company, "
+                      "domain, email, linkedin_url or contact_name the script can read, so they "
+                      "protect nobody. The first row must be the header "
+                      "type,company,domain,email,contact_name,linkedin_url,note")
+    sheet_header = csv_header(ws_path(ws, "lead-sheet.csv"))
+    if sheet_header and "lead_id" not in sheet_header:
+        errors.append("lead-sheet.csv has no lead_id column: its header row was changed or lost. "
+                      "Restore the header before the next commit")
     if header and not {"contact_name", "linkedin_url"} <= set(header):
         warnings.append("exclusions.csv has no contact_name / linkedin_url columns: add them so a "
                         "do-not-contact person can be recognised by name before their email is known")
@@ -1609,9 +1950,10 @@ def cmd_shortlist(args):
         account = account_key(cand)
         if account and is_company_only(cand):
             soft = any(f.startswith("cannot_reach_warm") for f in cand["flags"])
-            days = int(rules.get("nurture_recheck_days") or 30) if soft else \
+            days = int(setting(rules, "nurture_recheck_days", 30)) if soft else \
                 int(rules.get("disqualified_recheck_days") or 180)
             seen[account] = {"date": day.isoformat(), "reason": reason, "model": model_stamp(cfg),
+                             "facts": facts_stamp(cand),
                              "until": (day + dt.timedelta(days=days)).isoformat()}
     save_json(ws_path(ws, "seen.json"), seen)
 
@@ -1659,12 +2001,13 @@ def cmd_pipeline(args):
     ledger = load_ledger(ws)
     quota = compute_quota(cfg, ledger, day)
     candidates = load_candidates(args.input)
-    backlog_used = 0
+    backlog_used, held_ids = 0, set()
     since = {lead_id(b): b.get("waiting_since") for b in load_backlog(ws) if b.get("waiting_since")}
     if not args.no_backlog:
         fresh_ids = {lead_id(c) for c in candidates}
         backlog = [b for b in load_backlog(ws) if lead_id(b) not in fresh_ids]
         backlog_used = len(backlog)
+        held_ids = {lead_id(b) for b in backlog if not is_waiting(b)}
         candidates = candidates + backlog
     kept, dropped = dedupe(cfg, ws, candidates, day)
     scored = [score_candidate(cfg, c, day) for c in kept]
@@ -1676,11 +2019,13 @@ def cmd_pipeline(args):
     qualified, over = apply_account_cap(cfg, [c for c in scored if c["tier"] in DELIVERED_TIERS])
     dropped += over
     hot = sorted([c for c in qualified if c["tier"] == "hot"], key=lambda c: -float(c["score"]))
-    warm = sorted([c for c in qualified if c["tier"] == "warm"], key=lambda c: -float(c["score"]))
+    # leads held from an earlier run go first, as the report promised, then by score
+    warm = sorted([c for c in qualified if c["tier"] == "warm"],
+                  key=lambda c: (c["lead_id"] not in held_ids, -float(c["score"])))
     # Nurture only because nobody has looked for an email yet: keep them for the next run's lookups
     # instead of shelving them for a month. A lookup that found nothing (email_status not_found) is
     # a real answer, and so is waiting longer than the nurture window.
-    patience = int((cfg.get("dedupe") or {}).get("nurture_recheck_days") or 30)
+    patience = int(setting(cfg.get("dedupe"), "nurture_recheck_days", 30))
     nurture, waiting = [], []
     for cand in scored:
         cand.pop("waiting_since", None)
@@ -1729,7 +2074,8 @@ def cmd_pipeline(args):
         except SdrError:
             written = {}
     for lead in deliver:
-        lead.setdefault("crm_status", "pending" if has_crm(cfg) else "no_crm")
+        if str(lead.get("crm_status") or "").lower() in ("", "failed", "error"):
+            lead["crm_status"] = "pending" if has_crm(cfg) else "no_crm"  # a retry starts clean
         before = written.get(lead["lead_id"])
         if before and before.get("tier") == lead["tier"]:
             for field in ("why_now", "opener", "handoff_note", "crm_id"):
@@ -1995,7 +2341,7 @@ def audit_lead(cfg, lead, day):
     domain = norm_domain(lead.get("domain") or lead.get("website"))
     mail_domain = email.split("@")[-1] if email else ""
     sources = lead.get("sources") or []
-    tier = lead.get("tier")
+    tier = str(lead.get("tier") or "").strip().lower()
 
     if not str(lead.get("contact_name") or "").strip():
         errors.append("no contact name: a rep cannot act on a company alone")
@@ -2018,9 +2364,10 @@ def audit_lead(cfg, lead, day):
         errors.append(f"tier is '{tier}' but the record scores as '{fresh['tier']}' "
                       f"({'; '.join(fresh['flags']) or 'score ' + str(fresh['score'])}): "
                       "re-run pipeline rather than editing tiers by hand")
-    if tier == "hot":
+    hot_rule = ((cfg.get("scoring") or {}).get("tiers") or {}).get("hot") or {}
+    if tier == "hot" and hot_rule.get("requires_fresh_signal", True):
         dated = [s for s in (lead.get("signals") or []) if isinstance(s, dict)
-                 and str(s.get("source_url") or "").strip() and parse_date(s.get("date"))]
+                 and is_source(s.get("source_url")) and parse_date(s.get("date"))]
         if not dated:
             errors.append("hot lead without a dated, sourced signal")
 
@@ -2040,6 +2387,8 @@ def audit_lead(cfg, lead, day):
         warnings.append("no owner assigned")
     if not str(lead.get("opener") or "").strip():
         warnings.append("no suggested opener")
+    if not str(lead.get("handoff_note") or "").strip():
+        warnings.append("no handoff_note: the rep gets no context beyond why_now")
     if countable_phone(lead) and not direct_phone(lead):
         warnings.append("phone has no phone_type (mobile, direct or switchboard): it is not "
                         "counted as a direct line; set phone_type if the source said which it is")
@@ -2079,9 +2428,10 @@ def cmd_audit(args):
         excluded = exclusion_reason(index, lead)
         if excluded:
             errors.append(f"now on the exclusion list ({reason_code(excluded)}): remove from this delivery")
-        if lid in seen:
-            errors.append("appears twice in this delivery")
-        seen.add(lid)
+        routes = {k for k in (norm_email(lead.get("email")), norm_linkedin(lead.get("linkedin_url"))) if k}
+        if lid in seen or routes & seen:
+            errors.append("appears twice in this delivery (same person, email or LinkedIn profile)")
+        seen |= {lid} | routes
         problems += [{"lead_id": lid, "lead": label, "problem": e} for e in errors]
         notes += [{"lead_id": lid, "lead": label, "note": w} for w in warnings]
     emit({"ok": not problems, "checked": len(leads), "errors": problems, "warnings": notes,
@@ -2113,24 +2463,44 @@ def _commit(args):
     """Record what was actually delivered. Safe to run twice."""
     cfg = load_config(args.workspace)
     ws = args.workspace
-    day = today_for(cfg, args.date)
     data = load_json(args.input, "input")
     if not isinstance(data, dict):
         raise SdrError("commit expects the JSON object written by `pipeline`")
+    # rows carry the day the leads were scored for, also when commit runs after midnight
+    day = today_for(cfg, args.date or (data.get("date") if parse_date(data.get("date")) else None))
     crm = has_crm(cfg)
-    recheck = int((cfg.get("dedupe") or {}).get("nurture_recheck_days") or 30)
-    known, shelved = set(), set()  # delivered before; recorded as nurture inside the recheck window
+    recheck = int(setting(cfg.get("dedupe"), "nurture_recheck_days", 30))
+    def answered(record):
+        """A lookup was made for this person: an address, a number, or "found nothing"."""
+        return bool(norm_email(record.get("email")) or lookup_failed(record)
+                    or str(record.get("phone") or "").strip())
+
+    known, shelved = set(), {}  # delivered before; recorded as nurture inside the recheck window
+    delivered_today = set()
     for row in load_ledger(ws):
         if row.get("tier") in DELIVERED_TIERS:
             known.add(row.get("lead_id"))
+            if row.get("date") == day.isoformat():
+                delivered_today.add(row.get("lead_id"))
         else:
             row_day = parse_date(row.get("date"))
             if row_day and (day - row_day).days <= recheck:
-                shelved.add(row.get("lead_id"))
+                shelved[row.get("lead_id")] = answered(row) or shelved.get(row.get("lead_id"), False)
+    def sheet_row(lead):
+        return dict(ledger_row(lead, day), task_due=lead.get("task_due", ""),
+                    handoff_note=str(lead.get("handoff_note") or "").strip(),
+                    status="new", rep_notes="", outcome="")
+
     rows, sheet, retry, skipped, amended, unconfirmed = [], [], [], 0, {}, 0
+    on_sheet = set() if crm else {r.get("lead_id") for r in read_csv(ws_path(ws, "lead-sheet.csv"))}
     for lead in data.get("deliver") or []:
         lid = lead.get("lead_id") or lead_id(lead)
+        lead["tier"] = str(lead.get("tier") or "").strip().lower()
         status = str(lead.get("crm_status") or "").lower()
+        if not crm and lid in delivered_today and lid not in on_sheet:
+            # an earlier commit wrote the ledger and stopped before the lead sheet
+            sheet.append(sheet_row(lead))
+            on_sheet.add(lid)
         if lid in known:
             skipped += 1
             # delivered earlier today: later wording replaces the earlier wording
@@ -2144,28 +2514,33 @@ def _commit(args):
             if not crm:
                 lead["crm_status"] = "no_crm"
             rows.append(ledger_row(lead, day))
-            sheet.append(dict(ledger_row(lead, day), task_due=lead.get("task_due", ""),
-                              handoff_note=str(lead.get("handoff_note") or "").strip(),
-                              status="new", rep_notes="", outcome=""))
+            sheet.append(sheet_row(lead))
             known.add(lid)
     nurture_rows = []
     for lead in data.get("nurture") or []:
         lid = lead.get("lead_id") or lead_id(lead)
-        if lid not in known and lid not in shelved:
+        # one nurture row per person inside the window, plus one more when a lookup has been
+        # made since: "never looked up" and "looked up, nothing found" are different facts
+        if lid not in known and (lid not in shelved or (answered(lead) and not shelved[lid])):
             nurture_rows.append(ledger_row(lead, day, tier="nurture"))
-            shelved.add(lid)
+            shelved[lid] = answered(lead)
     append_csv(ws_path(ws, "ledger.csv"), LEDGER_FIELDS, rows + nurture_rows)
     if not crm and sheet:
-        append_csv(ws_path(ws, "lead-sheet.csv"), SHEET_FIELDS, sheet)
+        append_csv(ws_path(ws, "lead-sheet.csv"), SHEET_FIELDS, sheet, bom=True)
     text = ("why_now", "opener")
     reworded = update_csv(ws_path(ws, "ledger.csv"), "lead_id", text, amended)
     if not crm:
         reworded += update_csv(ws_path(ws, "lead-sheet.csv"), "lead_id",
-                               text + ("handoff_note",), amended)
+                               text + ("handoff_note",), amended, bom=True)
 
-    carried = [] if data.get("backlog_merged", True) else load_backlog(ws)
+    # The backlog is replaced only by a result that read it: a file with no held list, or an
+    # older day's file committed again, adds to the backlog and takes nothing away.
+    stale = any(str(d) > day.isoformat() for d in load_state(ws, "runs.json"))
+    merged = data.get("backlog_merged", "held" in data or "waiting" in data)
+    carried = load_backlog(ws) if stale or not merged else []
+    queue = retry if stale else (data.get("held") or []) + retry + (data.get("waiting") or [])
     backlog, queued = [], set()
-    for lead in (data.get("held") or []) + retry + (data.get("waiting") or []) + carried:
+    for lead in queue + carried:
         lid = lead.get("lead_id") or lead_id(lead)
         if lid not in known and lid not in queued:
             backlog.append(lead)
@@ -2197,7 +2572,8 @@ def _commit(args):
         if isinstance(data.get(key), dict):
             merged = dict(log.get(key) or {})
             for tool, value in data[key].items():
-                merged[tool] = max(merged.get(tool, 0), value) if key == "credits_used" else value
+                merged[tool] = (num(max(as_number(merged.get(tool, 0)), as_number(value)))
+                                if key == "credits_used" else value)
             log[key] = merged
     extras = log.setdefault("leads", {})
     queued_again = {l.get("lead_id") or lead_id(l) for l in retry}
@@ -2379,12 +2755,14 @@ def cmd_stats(args):
     since = day - dt.timedelta(days=args.days)
     rows = [r for r in load_ledger(ws) if r.get("tier") in DELIVERED_TIERS
             and (parse_date(r.get("date")) or day) >= since]
-    outcomes = {}
+    outcomes, unread = {}, {}
     # outcomes.csv is filled from the CRM; lead-sheet.csv by reps when there is no CRM
     for name in ("lead-sheet.csv", "outcomes.csv"):
         for row in read_csv(ws_path(ws, name)):
-            outcome = (row.get("outcome") or "").strip().lower().replace(" ", "_")
+            outcome = norm_outcome(row.get("outcome"))
             reason = row.get("reason") or row.get("rep_notes") or ""
+            if outcome and outcome not in OUTCOME_RANK and outcome != "disqualified":
+                unread[row.get("outcome")] = unread.get(row.get("outcome"), 0) + 1
             for key in (row.get("lead_id"), norm_email(row.get("email"))):
                 if key and outcome:
                     outcomes[key] = (outcome, reason)
@@ -2434,6 +2812,11 @@ def cmd_stats(args):
            "total": rates(total),
            "by": {name: {k: rates(v) for k, v in sorted(g.items())} for name, g in groups.items()},
            "disqualified_reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1]))}
+    if unread:
+        out["outcomes_not_understood"] = unread
+        out["warning"] = ("Some outcome values are not one of: not_contacted, contacted, replied, "
+                          "meeting, qualified, won, disqualified. They count as recorded but not "
+                          "toward any stage; rewrite them in the file.")
     if not outcomes:
         out["note"] = ("No outcomes recorded: fill outcomes.csv from the CRM (columns lead_id or "
                        "email, outcome, reason), or the outcome column of lead-sheet.csv, to see "
@@ -2490,6 +2873,11 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        try:  # Arabic names must print on a console whose code page is not UTF-8
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
     try:
         return args.func(args) or 0
     except SdrError as exc:

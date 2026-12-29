@@ -201,6 +201,12 @@ note, and three columns the team fills in (`status`, `rep_notes`,
 `outcome`). The lead's `crm_status` is `no_crm`. `init` creates the file with
 its header row, which is the exact column list.
 
+Reps may open and save the file in a spreadsheet: `commit` reads it back
+whatever separator or encoding the spreadsheet used and keeps their columns.
+It refuses to write only when the header row is gone. Text that a
+spreadsheet would run as a formula (a cell starting with `=`, `+`, `-` or
+`@` that is not a phone number) is stored with a leading apostrophe.
+
 - If the team wants a shared sheet (Google Sheets, Excel online, Airtable),
   create it once in setup with the header row copied from `lead-sheet.csv`,
   record its link in `crm.location`, name the connector in `tools.crm`, and
