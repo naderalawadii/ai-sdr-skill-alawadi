@@ -2,6 +2,8 @@
 name: ai-sdr
 description: Autonomous Sales Development Rep (SDR) for B2B lead generation. Interviews the user about their company, offers, case studies and existing client list; builds the ICP, DMU (buying committee), Anti-ICP, trigger events and intent signals; sets monthly Hot and Warm lead goals; recommends and connects prospecting tools, connectors/MCPs and the CRM; then runs a scheduled daily pipeline that finds, verifies, scores, de-duplicates and delivers qualified leads to the CRM and distributes them across the sales team. Use whenever the user wants to find leads or prospects, build or refine an ICP or buyer personas, set up prospecting or lead-gen automation, replace or support an SDR/BDR, fill the sales pipeline, enrich and qualify a lead list, route leads to reps, or run or schedule a daily lead run, including requests in Arabic (عايز leads، عملاء محتملين، بناء ICP، تشغيل الـ SDR), even if they never say "SDR".
 license: MIT
+metadata:
+  version: "1.4.0"
 ---
 
 # AI SDR
@@ -32,7 +34,9 @@ automated prospecting usually fails.
    bar to hit a number.
 3. **Spend credits last.** Searching and filtering are usually free; revealing
    an email or phone usually costs a credit. Remove duplicates and score fit
-   first, then pay only for the shortlist.
+   first, then pay only for the shortlist. Anything that bills per call
+   counts, not only reveals: a paid search, page reader or scraper gets a
+   daily cap and a line in the report like any finder.
 4. **Questions belong in setup.** A scheduled run has nobody watching. Decide
    with what the workspace says, finish what can be finished, and put anything
    that needs a human into the report.
@@ -43,7 +47,9 @@ automated prospecting usually fails.
 6. **The user approves the targeting and anything outward-facing.** This skill
    delivers leads to the sales team. It does not message prospects. If the
    user asks for outreach, treat it as a separate request needing its own
-   explicit go-ahead.
+   explicit go-ahead. The same goes for what a data tool can do besides
+   answering: never use its lists, sequences, campaigns or CRM export, and
+   tell the user in setup when a lookup saves the contact in their account.
 7. **Use the user's language.** Reply in the language and register they write
    in (Arabic, including Egyptian or Gulf dialect, or English), and keep sales
    terms such as ICP, Lead and CRM in English the way they do. Record it in
@@ -65,9 +71,11 @@ automated prospecting usually fails.
 | A scheduled trigger fired, or the user says "run today's leads" | **Daily run** |
 | The user asks how it is going, or wants better leads | **Review and tuning** |
 | The user changes goals, team, offer or tools | **Update**: edit the workspace, re-validate, confirm the change back |
+| The user hands over a list of companies or people to score | **Score a list**: map its columns to the candidate record in `references/scoring.md` (a column you cannot map stays empty), run `pipeline --ignore-quota --no-backlog`, and return the table with each tier and the reason. Nothing is written to the ledger or the CRM unless they then ask for delivery |
 
 If the message is a scheduled-task prompt naming a workspace location, it is a
-daily run: load that workspace and do not ask questions. If `validate` says
+daily run (or a review, when the prompt says REVIEW mode): load that workspace
+and do not ask questions. If `validate` says
 the workspace is not ready, do not improvise a run: report which setup step
 is open and stop.
 
@@ -88,7 +96,7 @@ nothing can pick up where the last one stopped.
 | `runs.json` | Per-day counts the report is built from: targets, drops, credits (appears after the first run) |
 | `lead-sheet.csv` | The lead store when there is no CRM: one row per delivered lead, with the handoff. Its header row is the exact column list for a shared sheet |
 | `outcomes.csv` | What sales did with each lead, filled in at review time |
-| `reports/` | One report per run, plus `<date>.notes.md` for the sections you write |
+| `reports/` | One report per day (a second run the same day rebuilds it), plus `<date>.notes.md` for the sections you write |
 
 Create it with `python scripts/sdr.py init --workspace <dir>` (templates are
 in `assets/templates/`). Before step 1, ask the user where it should live and
@@ -103,11 +111,15 @@ that is scheduled from one.
 **Where it lives matters more than anything else in setup**, because many
 agents start each scheduled run on a clean machine:
 
-- A folder that persists (a local project folder, a synced drive, a git repo
-  the agent can push to): use it directly.
+- A folder that persists (a local project folder, a synced drive, a private
+  git repo the agent can push to): use it directly. A workspace holds client
+  lists and personal data, so the repo must be private and is never the
+  skill's own repository.
 - No persistent folder: keep the files in a cloud location the agent can read
-  and write through a connector (Google Drive, Notion, SharePoint), and treat
-  the ledger as a spreadsheet or database there.
+  and write through a connector (Google Drive, SharePoint, Notion). Every run
+  then works on a copy: pull the files, run, push back what changed, and
+  check that it landed. The steps are in "A workspace kept in a drive" in
+  `references/scheduling.md`.
 - Neither: the CRM itself becomes the ledger (search it before every write)
   and the profile, ICP and config live in the assistant's project or skill
   files. Tell the user plainly that this mode is weaker at avoiding repeats.
@@ -192,9 +204,12 @@ confirm them together.
    See `references/crm-and-routing.md`.
 7. **Pilot, then schedule.** Go through the open items with the user. Run the
    daily pipeline once for five to ten leads with the user watching, and
-   adjust the model on their reaction. Only then create the scheduled task
-   and set `goals.start_date` to the first scheduled day, so the first
-   month's target is prorated. See `references/scheduling.md`.
+   adjust the model on their reaction. `validate` names `pilot` as the open
+   step and says to run it: the pilot is the one run that happens before
+   `ready_for_daily_run` is true. Only then create the scheduled task, offer
+   a weekly review beside it, and set `goals.start_date` to the first
+   scheduled day (or the first day the user will run it by hand), so the
+   first month's target is prorated. See `references/scheduling.md`.
 
 Finish setup with `python scripts/sdr.py validate --workspace <dir>`: fix
 every error, read every warning, and check that `ready_for_daily_run` is
@@ -244,7 +259,8 @@ full procedure and the failure handling. The shape is:
 10. **Deliver** to the CRM (or let `commit` write the lead sheet), then
     `commit` so the ledger matches what actually landed.
 11. **Report**: write your own sections to `reports/<date>.notes.md`, run
-    `report`, and send it to the channel in `config.json`.
+    `report`, and deliver it the way `notifications` in `config.json` says
+    (a draft unless the user chose sending).
 
 ## Review and tuning
 
@@ -283,9 +299,13 @@ python scripts/sdr.py stats     -w <workspace> --days 30
   `--no-backlog` (same two commands) leaves held and waiting leads out, for
   trying things in setup.
 - `validate`, `quota`, `simulate`, `precheck`, `audit` and `stats` only read.
-  `shortlist` writes `seen.json` and `runs.json`; `pipeline` writes
-  `backlog.json`; `commit` writes the ledger and the lead sheet. `shortlist`
-  and `commit` refuse to run until setup steps 1 to 6 are done.
+  `shortlist` writes `seen.json` and `runs.json`; `pipeline` writes only its
+  `--out` file; `commit` writes the ledger, the lead sheet, `backlog.json`
+  and `runs.json`. `shortlist` and `commit` refuse to run until setup steps
+  1 to 6 are done.
+- Where `python` is not found (stock macOS and most Linux), use `python3`.
+  The scripts need Python 3.9 or newer for time zones; on an older one, or
+  on Windows without time zone data, pass `--date` to every command.
 - If a command prints `error: unexpected ...`, that is a fault in the script
   or a damaged file, not something to work around by editing workspace files
   by hand. Run `validate`; if it finds nothing, stop and report the line.

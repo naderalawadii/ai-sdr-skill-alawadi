@@ -77,9 +77,11 @@ than quoting numbers from memory.
 - Local and SME businesses that are thin in B2B databases: maps and directory
   data through a scraping platform such as Apify, chamber of commerce and
   industry association member lists, exhibitor lists from trade shows.
-- Regional coverage varies a lot. For MENA, test each database on ten known
-  companies from the client list before relying on it; coverage of Arabic-name
-  companies and local mobile numbers is uneven.
+- Regional coverage varies a lot. For MENA, test each database on ten
+  companies the user names before relying on it; coverage of Arabic-name
+  companies and local mobile numbers is uneven. Test with searches and
+  previews only: no reveals, and nothing saved to a list. If the tool charges
+  for the test, say what it costs and get a yes first.
 
 **Signals (job 2)**
 - Web and news search (Tavily, built-in web search, Google News): funding,
@@ -109,6 +111,36 @@ than quoting numbers from memory.
 **Glue**
 - If the assistant cannot reach a tool directly, an automation platform with
   an MCP server (Zapier, Make, n8n, Composio) can bridge it.
+
+## What a tool does besides answering
+
+Read each connected tool's own description in step 5 and write down, per
+tool, in `budget.notes`:
+
+- **Whether it bills, and for what.** Finders are not the only ones: search
+  APIs, page readers, crawlers and scraping platforms often charge per call
+  or draw on a wallet. Each of those gets an entry in
+  `budget.daily_credit_caps`, named as it is in `tools`. Tools that cost
+  nothing go in `budget.free_tools`, so `validate` can tell a free tool from
+  a forgotten one. When a tool does not report what a call cost, set a
+  ceiling on calls per run and report the count.
+- **Whether a lookup saves something.** Some finders save every revealed
+  contact as a lead in the user's account. Tell the user, and use the
+  option that does not save when the tool offers one.
+- **Which of its functions write.** Adding to a list or a campaign, starting
+  a sequence, pushing or exporting to a CRM, sending a message: this skill
+  never calls those. Leads reach the CRM only through the CRM step, with the
+  duplicate checks in `crm-and-routing.md`.
+- **What the plan refuses.** A filter that needs a higher plan, or a result
+  cap (say 20 companies a search), is not an error and not worth a retry.
+  Stop using that feature, write the limit beside the search recipe in
+  `icp.md` section 8, split the search instead (by city or sub-industry),
+  and raise it once under "Needs your attention".
+- **Whether each active signal can be dated.** For every signal left in
+  `scoring.timing.signals`, do one real lookup and see whether a date comes
+  back. A signal nothing can date is "not active yet"; if the Hot rule
+  depends on it (`requires_signal_types`), tell the user that Hot cannot be
+  reached until a source for it is connected.
 
 ## The enrichment waterfall
 
@@ -200,7 +232,10 @@ cannot drain the month.
 - A lookup the tool charged for counts as spent even when it found nothing.
   If the tool charges only for results, count only those.
 - If a tool errors or rate-limits, wait once and retry once, then move to the
-  next tool in the list. Do not loop.
+  next tool in the list. Do not loop. A refusal that names the plan or a
+  missing permission is not retried at all.
+- A second run on the same day starts its count from what `runs.json`
+  already holds for today, so two runs cannot each spend the daily cap.
 - Report credits used per tool at the end of every run.
 
 ## When there is no budget at all
@@ -212,8 +247,10 @@ The skill still works at lower volume:
 - People from company "team" and "about" pages, press releases, conference
   speaker lists and public professional profiles found through web search.
 - Contact routes from what is published: a named email on the company site
-  or a public profile URL. A switchboard number or an `info@` address goes in
-  the note but does not count as reaching the person.
+  or a public profile URL. A switchboard number or a shared mailbox (`info@`,
+  `sales@`) goes in the note but does not count as reaching the person: the
+  script marks such an address `generic`, gives it no points and does not
+  deliver a lead on it alone.
 - Free-tier credits of one finder and one verifier, saved for Hot candidates.
 
 Expect roughly a handful of well-evidenced leads per day rather than dozens,

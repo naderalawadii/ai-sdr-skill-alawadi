@@ -21,7 +21,7 @@ leave out anything unknown rather than guessing.
 ```json
 {
   "company": "Acme Logistics",
-  "domain": "acme-logistics.com",
+  "domain": "acme-logistics.test",
   "country": "Egypt",
   "industry": "Last-mile delivery",
   "employees": 180,
@@ -29,7 +29,7 @@ leave out anything unknown rather than guessing.
   "contact_name": "Sara Hassan",
   "title": "Chief Operating Officer",
   "dmu_role": "economic_buyer",
-  "email": "sara@acme-logistics.com",
+  "email": "sara@acme-logistics.test",
   "email_status": "verified",
   "phone": "+20 10 0000 0000",
   "phone_type": "direct",
@@ -70,8 +70,11 @@ Field rules:
   `valid` and `deliverable` as **verified**; `accept_all`, `catch-all` and
   `risky` as **accept-all** (the server accepts any address, so it may still
   bounce); `invalid`, `undeliverable` and `not_found` as **no email**; and
-  anything else as **unverified**. Results and the ledger carry one of
-  `verified`, `accept_all`, `unverified` or `not_found`.
+  anything else as **unverified**. `"accept_all": true` beside a "valid"
+  status makes it accept-all. A shared mailbox (`info@`, `sales@`, `hr@`)
+  becomes **generic**: it is kept for the note, earns no points and is not a
+  contact route. Results and the ledger carry one of `verified`,
+  `accept_all`, `unverified`, `generic` or `not_found`.
 - `phone_type`: `direct` or `mobile` when the source says the number is the
   person's own; `switchboard` for a main company line, which is kept for the
   note but earns no points. Leave it out when the source does not say: the
@@ -211,7 +214,7 @@ A candidate is dropped, with the reason, if:
   whole company when it names nobody, and only that person when it has an
   `email`, `contact_name` or `linkedin_url`.
 - the row has a company name but no domain, and the candidate's name starts
-  with it or the reverse, such as "Bayzat" and "Bayzat Technologies"
+  with it or the reverse, such as "Norvik" and "Norvik Technologies"
   (`excluded_*_probable`)
 - the person has no email yet, works at the domain of a do-not-contact
   address, and their name matches the part before the @

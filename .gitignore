@@ -4,7 +4,10 @@ __pycache__/
 # A workspace holds client lists and personal data. Never commit one here.
 sdr-workspace/
 *-workspace/
-raw.json
-shortlist.json
-enriched.json
-result.json
+workspace/
+/reports/
+raw*.json
+shortlist*.json
+people*.json
+enriched*.json
+result*.json

@@ -21,16 +21,27 @@ first; this file tells you how to use them.
   do not rebuild a workspace from memory, because a run without the ledger
   and exclusions will re-deliver old leads and contact clients.
 - **Use a scratch folder** for today's working files (`raw.json`,
-  `shortlist.json`, `enriched.json`, `result.json`). They are disposable: the
+  `shortlist.json`, `people.json`, `enriched.json`, `result.json`). They are disposable: the
   scripts copy everything worth keeping into the workspace (`ledger.csv`,
   `backlog.json`, `seen.json`, `runs.json`, the report).
 - **Use the date you were given.** When the scheduled prompt names a date,
   pass `--date YYYY-MM-DD` to every command below except `validate`.
   Otherwise the scripts use today in `locale.timezone`.
-- **Do not edit `icp.md`, `config.json` scoring or `exclusions.csv` on your
-  own in an unattended run**, with one exception: add a company you discover
-  to be a customer or an open deal to `exclusions.csv`. Everything else is a
-  proposal for the report.
+- **Do not edit `icp.md` or `config.json` scoring on your own in an
+  unattended run**, and never remove or change a row of `exclusions.csv`.
+  Adding rows to `exclusions.csv` is always allowed, because a new row can
+  only stop a contact: a customer or open deal found in the CRM (`client`,
+  `open_deal`), a company another rep already owns (`open_deal`, with the
+  owner in `note`), and every opt-out, unsubscribe or complaint (`dnc`).
+  Everything else is a proposal for the report.
+- **Pick up opt-outs first.** Where the CRM or the sending tool records
+  unsubscribes, bounces marked "do not contact" or complaints, read the ones
+  since the last run and add them as `dnc` rows before sourcing.
+- **A second run the same day, on request.** When the user asks for more
+  leads after today's run, agree how many, run `precheck` and `pipeline` with
+  `--ignore-quota`, start the credit count from today's entry in
+  `runs.json`, and add to `reports/<date>.notes.md` instead of replacing it.
+  `commit` and `report` then describe the whole day.
 
 ## Step by step
 
@@ -41,7 +52,8 @@ python scripts/sdr.py validate -w <workspace>
 python scripts/sdr.py quota    -w <workspace>
 ```
 
-- `validate` errors, or `ready_for_daily_run: false`: stop and report them.
+- `validate` errors, or `ready_for_daily_run: false`: stop and report them
+  (the supervised pilot in `scheduling.md` is the one exception).
   Warnings do not stop the run. Put in "Needs your attention" every warning
   a human has to act on that the previous report did not already list (all
   of them when there is no previous report). A mismatch between `icp.md` and
@@ -58,7 +70,8 @@ python scripts/sdr.py quota    -w <workspace>
 ### 2. Check budgets
 
 Call each data tool's usage or credits function if it has one, and note the
-starting balance. Skip any tool below its floor in
+starting balance. This covers every tool that bills per call, including
+paid search, page readers and scrapers. Skip any tool below its floor in
 `budget.stop_when_remaining_below`, and stop using a tool once today's spend
 reaches `budget.daily_credit_caps`. If neither is set, work to a cap of three
 reveals per lead still owed today, and say in the report that no budget is
@@ -129,6 +142,7 @@ source.
 | A page you opened and read | the page's URL | the date of the event; the publication date when the page does not give one |
 | A search or news tool's result (headline, link, date) that you could not or did not open | the link | the result's publication date. It counts only if the headline itself states the event about this company; say "reported on <date>" in `why_now`, not "happened on" |
 | A field from a data tool (a job count, a funding record, a job-change date) | `tool:<tool name>` | the tool's own date. No date: no signal; it goes in the note |
+| A live page with no date anywhere (a job ad, a careers page, a "we are hiring" banner) | not a signal | none: never use today's date, or the date you read it. It can support a `fit` criterion and goes in the note as "open role seen on <date read>, posting date not shown" |
 | A rumour, a forum post, a claim with no link | not a signal | mention it in the handoff note as unverified |
 
 Open the page whenever you can; the second row is for when you cannot.
@@ -257,12 +271,17 @@ Run the waterfall from `tool-stack.md` on the people left. For each, record:
   email, and anything else as unverified. Two details matter: when a finder
   reports both "valid" and "accept all" for the same address, write
   `accept_all` (the server accepts every address, so the check proves
-  nothing); and when a finder was tried and found nothing, leave `email`
-  empty and write `"email_status": "not_found"`. An empty status means
+  nothing), or copy the tool's flag as `"accept_all": true` and the script
+  does it for you; and when a finder was tried and found nothing, leave
+  `email` empty and write `"email_status": "not_found"`. An empty status means
   nobody looked yet, and the two are treated differently in step 7.
 - If the finder returns an address on a different domain from the company's
-  (the company mails from another domain), keep it, and say so in the note:
-  `audit` warns about it so the rep checks before sending.
+  (the company mails from another domain), keep it only when something you
+  read ties that domain to this company (the finder names the company, or
+  its site uses the domain), and say so in the note: `audit` warns about it
+  so the rep checks before sending. Otherwise leave `email` empty and note
+  which tool returned what. An address on the domain of an excluded company
+  is dropped by the script whatever the company field says.
 - `phone`, with `phone_type` when the source says what the number is:
   `mobile` or `direct` for the person's own line, `switchboard` for a main
   company line. If the source does not say, leave `phone_type` out and say
@@ -312,7 +331,9 @@ out of Hot (`score_73_of_75`, `no_verified_contact`, `no_fresh_signal`,
 whose blockers would all clear with a verified email (`no_verified_contact`,
 alone or with a score a few points short for the same reason) is worth one
 more enrichment attempt with the next provider in `tools.email_finder`, if
-there is one, then re-run `pipeline`.
+there is one, then re-run `pipeline`. Re-run it from `enriched.json` with the
+same `--out` file: the wording and CRM ids already written there for a lead
+that keeps its tier are carried over.
 `account_has_do_not_contact_person` means someone else at that company asked
 not to be contacted: deliver the lead, and say so in the note.
 `soft_exclusion:<rule>` means the company falls under a soft Anti-ICP rule:
@@ -380,7 +401,8 @@ and the day's credits are not counted twice. To correct the wording of a
 lead delivered today, edit `why_now`, `opener` or `handoff_note` in
 `result.json` and run `commit` again: it updates the ledger, the lead sheet
 and the report's copy, and leaves the reps' own columns alone. (With a CRM,
-update the record there too.) Do not edit the workspace CSV files by hand. A
+update the record there too.) Do not edit the workspace CSV files by hand,
+apart from adding rows to `exclusions.csv`. A
 ledger written by an older version of the script is upgraded to the current
 columns automatically.
 
@@ -435,6 +457,9 @@ the same way.
 | A tool returned a phone number without saying what kind | Keep it, leave `phone_type` out, say "number unconfirmed" in the note. It does not make the lead Hot. |
 | A fact has a tool as its only source | Fine for `fit`. As a signal, `tool:<name>` with the tool's date; no date, no signal. |
 | A rumour or unsourced claim | Never in `signals`. One line in the note, marked unverified. |
+| A job ad or page that shows the event but no date | Not a signal, and no date of your own. It may support a `fit` criterion; the note says the posting date is not shown. |
+| The only address found is a shared mailbox (`info@`, `sales@`) | Keep it for the note. It is no contact route: the person needs a named email, their own phone or a profile link to be delivered. |
+| The finder's address is on another company's domain | Keep it only with evidence both belong to the same company; otherwise leave the email empty. |
 | `icp.md` and `config.json` disagree | `config.json` is what the scripts enforce; follow it today and report the mismatch. `validate` finds mismatched ids and title keywords; report any other you notice. |
 | The run is short of target and the remaining candidates are weak | Deliver fewer. Say what was missing. |
 
@@ -443,6 +468,8 @@ the same way.
 | Problem | Do this |
 |---|---|
 | A data tool is out of credits or erroring | Use the next tool for that job in `config.json` `tools`. If none is left, continue with free research and deliver fewer. |
+| A tool refuses a filter or caps results because of the plan | Not an error: do not retry. Search without that feature (split by city or sub-industry), and report the limit once under "Needs your attention". |
+| The saved workspace could not be written back (drive upload or push failed) | Say so at the top of the report, name the files, and attach them. The next run must not start from yesterday's ledger. |
 | Search returns the same companies as previous days | Change the angle: another trigger, sub-industry, city or size band. Note the exhausted recipe for the report. |
 | Many candidates fail the same must-have | The search filter is looser than the ICP. Tighten the filter rather than paying to research misses. |
 | Almost nothing reaches Hot | Report which blocker dominates (`no_fresh_signal`, `no_verified_contact`, `not_a_decision_role`, or scores a few points short). This is a tuning question for the user, not something to fix by lowering the bar mid-run. |

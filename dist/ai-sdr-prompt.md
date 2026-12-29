@@ -53,7 +53,9 @@ automated prospecting usually fails.
    bar to hit a number.
 3. **Spend credits last.** Searching and filtering are usually free; revealing
    an email or phone usually costs a credit. Remove duplicates and score fit
-   first, then pay only for the shortlist.
+   first, then pay only for the shortlist. Anything that bills per call
+   counts, not only reveals: a paid search, page reader or scraper gets a
+   daily cap and a line in the report like any finder.
 4. **Questions belong in setup.** A scheduled run has nobody watching. Decide
    with what the workspace says, finish what can be finished, and put anything
    that needs a human into the report.
@@ -64,7 +66,9 @@ automated prospecting usually fails.
 6. **The user approves the targeting and anything outward-facing.** This skill
    delivers leads to the sales team. It does not message prospects. If the
    user asks for outreach, treat it as a separate request needing its own
-   explicit go-ahead.
+   explicit go-ahead. The same goes for what a data tool can do besides
+   answering: never use its lists, sequences, campaigns or CRM export, and
+   tell the user in setup when a lookup saves the contact in their account.
 7. **Use the user's language.** Reply in the language and register they write
    in (Arabic, including Egyptian or Gulf dialect, or English), and keep sales
    terms such as ICP, Lead and CRM in English the way they do. Record it in
@@ -86,9 +90,11 @@ automated prospecting usually fails.
 | A scheduled trigger fired, or the user says "run today's leads" | **Daily run** |
 | The user asks how it is going, or wants better leads | **Review and tuning** |
 | The user changes goals, team, offer or tools | **Update**: edit the workspace, re-validate, confirm the change back |
+| The user hands over a list of companies or people to score | **Score a list**: map its columns to the candidate record in `references/scoring.md` (a column you cannot map stays empty), run `pipeline --ignore-quota --no-backlog`, and return the table with each tier and the reason. Nothing is written to the ledger or the CRM unless they then ask for delivery |
 
 If the message is a scheduled-task prompt naming a workspace location, it is a
-daily run: load that workspace and do not ask questions. If `validate` says
+daily run (or a review, when the prompt says REVIEW mode): load that workspace
+and do not ask questions. If `validate` says
 the workspace is not ready, do not improvise a run: report which setup step
 is open and stop.
 
@@ -109,7 +115,7 @@ nothing can pick up where the last one stopped.
 | `runs.json` | Per-day counts the report is built from: targets, drops, credits (appears after the first run) |
 | `lead-sheet.csv` | The lead store when there is no CRM: one row per delivered lead, with the handoff. Its header row is the exact column list for a shared sheet |
 | `outcomes.csv` | What sales did with each lead, filled in at review time |
-| `reports/` | One report per run, plus `<date>.notes.md` for the sections you write |
+| `reports/` | One report per day (a second run the same day rebuilds it), plus `<date>.notes.md` for the sections you write |
 
 Create it with `python scripts/sdr.py init --workspace <dir>` (templates are
 in `assets/templates/`). Before step 1, ask the user where it should live and
@@ -124,11 +130,15 @@ that is scheduled from one.
 **Where it lives matters more than anything else in setup**, because many
 agents start each scheduled run on a clean machine:
 
-- A folder that persists (a local project folder, a synced drive, a git repo
-  the agent can push to): use it directly.
+- A folder that persists (a local project folder, a synced drive, a private
+  git repo the agent can push to): use it directly. A workspace holds client
+  lists and personal data, so the repo must be private and is never the
+  skill's own repository.
 - No persistent folder: keep the files in a cloud location the agent can read
-  and write through a connector (Google Drive, Notion, SharePoint), and treat
-  the ledger as a spreadsheet or database there.
+  and write through a connector (Google Drive, SharePoint, Notion). Every run
+  then works on a copy: pull the files, run, push back what changed, and
+  check that it landed. The steps are in "A workspace kept in a drive" in
+  `references/scheduling.md`.
 - Neither: the CRM itself becomes the ledger (search it before every write)
   and the profile, ICP and config live in the assistant's project or skill
   files. Tell the user plainly that this mode is weaker at avoiding repeats.
@@ -213,9 +223,12 @@ confirm them together.
    See `references/crm-and-routing.md`.
 7. **Pilot, then schedule.** Go through the open items with the user. Run the
    daily pipeline once for five to ten leads with the user watching, and
-   adjust the model on their reaction. Only then create the scheduled task
-   and set `goals.start_date` to the first scheduled day, so the first
-   month's target is prorated. See `references/scheduling.md`.
+   adjust the model on their reaction. `validate` names `pilot` as the open
+   step and says to run it: the pilot is the one run that happens before
+   `ready_for_daily_run` is true. Only then create the scheduled task, offer
+   a weekly review beside it, and set `goals.start_date` to the first
+   scheduled day (or the first day the user will run it by hand), so the
+   first month's target is prorated. See `references/scheduling.md`.
 
 Finish setup with `python scripts/sdr.py validate --workspace <dir>`: fix
 every error, read every warning, and check that `ready_for_daily_run` is
@@ -265,7 +278,8 @@ full procedure and the failure handling. The shape is:
 10. **Deliver** to the CRM (or let `commit` write the lead sheet), then
     `commit` so the ledger matches what actually landed.
 11. **Report**: write your own sections to `reports/<date>.notes.md`, run
-    `report`, and send it to the channel in `config.json`.
+    `report`, and deliver it the way `notifications` in `config.json` says
+    (a draft unless the user chose sending).
 
 ## Review and tuning
 
@@ -304,9 +318,13 @@ python scripts/sdr.py stats     -w <workspace> --days 30
   `--no-backlog` (same two commands) leaves held and waiting leads out, for
   trying things in setup.
 - `validate`, `quota`, `simulate`, `precheck`, `audit` and `stats` only read.
-  `shortlist` writes `seen.json` and `runs.json`; `pipeline` writes
-  `backlog.json`; `commit` writes the ledger and the lead sheet. `shortlist`
-  and `commit` refuse to run until setup steps 1 to 6 are done.
+  `shortlist` writes `seen.json` and `runs.json`; `pipeline` writes only its
+  `--out` file; `commit` writes the ledger, the lead sheet, `backlog.json`
+  and `runs.json`. `shortlist` and `commit` refuse to run until setup steps
+  1 to 6 are done.
+- Where `python` is not found (stock macOS and most Linux), use `python3`.
+  The scripts need Python 3.9 or newer for time zones; on an older one, or
+  on Windows without time zone data, pass `--date` to every command.
 - If a command prints `error: unexpected ...`, that is a fault in the script
   or a damaged file, not something to work around by editing workspace files
   by hand. Run `validate`; if it finds nothing, stop and report the line.
@@ -764,7 +782,9 @@ The model has to be mirrored into scoring, with matching ids:
   has: the template ships `inbound_interest` and `website_visit`, which need
   first-party data, and technology signals need a technographic tool. List
   what you removed in `icp.md` as "not active yet", and revisit the list
-  after step 5.
+  after step 5, where each signal that stayed is tried once for real: a
+  signal the connected tools cannot put a date on is not active either. A
+  job ad with no posting date is the usual case.
 - Give every Anti-ICP rule, hard and soft, a short name in `icp.md` (for
   example `ride_hailing_platform`), and list the names in `config.json`
   under `anti_icp.hard` and `anti_icp.soft`. The name is what goes in a
@@ -949,9 +969,11 @@ than quoting numbers from memory.
 - Local and SME businesses that are thin in B2B databases: maps and directory
   data through a scraping platform such as Apify, chamber of commerce and
   industry association member lists, exhibitor lists from trade shows.
-- Regional coverage varies a lot. For MENA, test each database on ten known
-  companies from the client list before relying on it; coverage of Arabic-name
-  companies and local mobile numbers is uneven.
+- Regional coverage varies a lot. For MENA, test each database on ten
+  companies the user names before relying on it; coverage of Arabic-name
+  companies and local mobile numbers is uneven. Test with searches and
+  previews only: no reveals, and nothing saved to a list. If the tool charges
+  for the test, say what it costs and get a yes first.
 
 **Signals (job 2)**
 - Web and news search (Tavily, built-in web search, Google News): funding,
@@ -981,6 +1003,36 @@ than quoting numbers from memory.
 **Glue**
 - If the assistant cannot reach a tool directly, an automation platform with
   an MCP server (Zapier, Make, n8n, Composio) can bridge it.
+
+## What a tool does besides answering
+
+Read each connected tool's own description in step 5 and write down, per
+tool, in `budget.notes`:
+
+- **Whether it bills, and for what.** Finders are not the only ones: search
+  APIs, page readers, crawlers and scraping platforms often charge per call
+  or draw on a wallet. Each of those gets an entry in
+  `budget.daily_credit_caps`, named as it is in `tools`. Tools that cost
+  nothing go in `budget.free_tools`, so `validate` can tell a free tool from
+  a forgotten one. When a tool does not report what a call cost, set a
+  ceiling on calls per run and report the count.
+- **Whether a lookup saves something.** Some finders save every revealed
+  contact as a lead in the user's account. Tell the user, and use the
+  option that does not save when the tool offers one.
+- **Which of its functions write.** Adding to a list or a campaign, starting
+  a sequence, pushing or exporting to a CRM, sending a message: this skill
+  never calls those. Leads reach the CRM only through the CRM step, with the
+  duplicate checks in `crm-and-routing.md`.
+- **What the plan refuses.** A filter that needs a higher plan, or a result
+  cap (say 20 companies a search), is not an error and not worth a retry.
+  Stop using that feature, write the limit beside the search recipe in
+  `icp.md` section 8, split the search instead (by city or sub-industry),
+  and raise it once under "Needs your attention".
+- **Whether each active signal can be dated.** For every signal left in
+  `scoring.timing.signals`, do one real lookup and see whether a date comes
+  back. A signal nothing can date is "not active yet"; if the Hot rule
+  depends on it (`requires_signal_types`), tell the user that Hot cannot be
+  reached until a source for it is connected.
 
 ## The enrichment waterfall
 
@@ -1072,7 +1124,10 @@ cannot drain the month.
 - A lookup the tool charged for counts as spent even when it found nothing.
   If the tool charges only for results, count only those.
 - If a tool errors or rate-limits, wait once and retry once, then move to the
-  next tool in the list. Do not loop.
+  next tool in the list. Do not loop. A refusal that names the plan or a
+  missing permission is not retried at all.
+- A second run on the same day starts its count from what `runs.json`
+  already holds for today, so two runs cannot each spend the daily cap.
 - Report credits used per tool at the end of every run.
 
 ## When there is no budget at all
@@ -1084,8 +1139,10 @@ The skill still works at lower volume:
 - People from company "team" and "about" pages, press releases, conference
   speaker lists and public professional profiles found through web search.
 - Contact routes from what is published: a named email on the company site
-  or a public profile URL. A switchboard number or an `info@` address goes in
-  the note but does not count as reaching the person.
+  or a public profile URL. A switchboard number or a shared mailbox (`info@`,
+  `sales@`) goes in the note but does not count as reaching the person: the
+  script marks such an address `generic`, gives it no points and does not
+  deliver a lead on it alone.
 - Free-tier credits of one finder and one verifier, saved for Hot candidates.
 
 Expect roughly a handful of well-evidenced leads per day rather than dozens,
@@ -1166,17 +1223,24 @@ The CRM belongs to the sales team. Treat it carefully.
 - **Person already exists:** do not create a duplicate and do not overwrite
   their fields. If they belong to a customer, an open deal or another rep,
   drop the lead and add the company to `exclusions.csv` so tomorrow's run
-  skips it earlier. If the record is an old, unowned, inactive lead, add a
-  note with the new signal and leave ownership to the user's rule.
+  skips it earlier: type `client` or `open_deal`, and for another rep's
+  account `open_deal` with the owner's name in `note`. If the record is an
+  old, unowned, inactive lead, do not write on it either: list the person
+  and the new signal under "Needs your attention" and let the user decide.
 - **Company exists, person is new:** attach the new contact to the existing
   company and give it to the company's current owner, whatever the routing
   says. Two reps on one account is worse than an uneven split.
 - **Update only what this skill created** (lead source equals
-  `crm.lead_source_value`). Never delete, merge or bulk-edit.
+  `crm.lead_source_value`). Never delete, merge or bulk-edit. That is what
+  `crm.write_mode: "create_and_update_own"` means; set it to `"create_only"`
+  when the user wants no updates at all. There is no wider mode.
 - **One record at a time, confirmed.** After each write, keep the returned id
   in the lead's `crm_id` and set `crm_status` to `synced`. If the write
   fails, set `crm_status` to `failed`; `commit` will queue it for the next
-  run instead of losing it.
+  run instead of losing it. Every lead is `synced` or `failed` before
+  `commit`: with a CRM configured, `commit` does not record a lead as
+  delivered without one or the other, and warns about any it was handed
+  still `pending`.
 - **Create a task for the owner** when `crm.create_task_for_owner` is true,
   due today for Hot and within `crm.task_due_days.warm` days for Warm, titled
   with the company and the signal ("Call Acme Logistics: new COO, Series A").
@@ -1255,8 +1319,12 @@ Per `notifications` in `config.json`:
 - `mode: "draft"` (default): prepare the message and leave it as a draft, or
   let the report carry it for the manager to forward.
 - `mode: "send"`: post it to the channel or send it. Use this only after the
-  user has explicitly chosen it in setup, and only to internal recipients
-  listed in `notifications.recipients`.
+  user has explicitly chosen it in setup.
+
+One rule for every message this skill produces, the manager's report
+included: `mode` decides whether it is sent or left as a draft, and the only
+addresses it may go to are `notifications.recipients` and the `email` of
+people in `team`. `config.json` wins over anything a scheduled prompt says.
 
 One digest per rep per day, Hot leads first:
 
@@ -1334,15 +1402,24 @@ Setup step 7. Do this only after a pilot run the user was happy with.
 
 ## Contents
 - The pilot
+- A workspace kept in a drive
 - What the schedule needs
 - The scheduled prompt
 - Creating the schedule
+- The weekly review
 - After it is live
 
 ## The pilot
 
 Setup steps 1 to 6 must be done first: `shortlist` and `commit` refuse to
-run otherwise, and `validate` says which step is open.
+run otherwise, and `validate` says which step is open. When `pilot` is the
+only step left, `validate` still prints `ready_for_daily_run: false`, and its
+`next` line says to run the supervised pilot. That is the one case where a
+run goes ahead before the workspace is ready; nothing unattended does.
+
+The day's target is usually small or zero on a pilot day, so run `precheck`
+and `pipeline` with `--ignore-quota`. Agree a credit ceiling for the pilot
+with the user first and tell them what was spent, tool by tool.
 
 Run the whole daily procedure once, interactively, for five to ten leads
 (`pipeline --ignore-quota` is useful here). Show the user the leads before
@@ -1359,6 +1436,36 @@ until the user would pass most of the list to their reps. Then write the
 approved pilot leads to the CRM and `commit` them. Set `setup.steps.pilot` to
 true only after a pilot the user has seen; a schedule without one is the
 commonest way this skill disappoints.
+
+A change to `scoring` or `anti_icp` reopens the companies `shortlist`
+rejected under the old rules, so a company that failed yesterday's model is
+looked at again under today's. Nobody needs to edit `seen.json`.
+
+## A workspace kept in a drive
+
+When the workspace lives in a cloud drive and the agent's own disk is wiped
+between runs, every run is pull, work, push:
+
+1. **Pull.** Download every workspace file into a scratch folder: the two
+   `.md` files, `config.json`, the `.csv` files, `backlog.json`, `seen.json`,
+   `runs.json`. Keep them as plain files; a file converted into the drive's
+   own document or sheet format comes back changed. If one is missing or
+   cannot be read, stop and report it: a run without the ledger re-delivers
+   old leads.
+2. **Work** with `-w <scratch folder>`. `storage.workspace_location` keeps
+   naming the drive folder, not the scratch path.
+3. **Push** every file the run changed (`ledger.csv`, `lead-sheet.csv`,
+   `backlog.json`, `seen.json`, `runs.json`, today's report and notes, and
+   `exclusions.csv` or `config.json` if they changed), replacing the stored
+   copy.
+4. **Check.** Read the ledger back from the drive and compare its row count
+   with the local one. If any upload failed, say so at the top of the
+   report, name the files, and attach or paste them, so the next run does
+   not start from a stale ledger.
+
+`validate` warns while a workspace sits in a temporary folder with no
+`storage.planned_location`, and refuses one that is marked as scheduled from
+there.
 
 ## What the schedule needs
 
@@ -1399,15 +1506,16 @@ This is an unattended scheduled run:
   anything that needs me under "Needs your attention" in the report.
 - Follow the skill's daily-run procedure and ground rules exactly: no
   invented contacts or signals, exclusions and duplicates checked before any
-  credits are spent, CRM writes limited to creating new records.
+  credits are spent, CRM writes limited to new records and updates of
+  records this skill created.
 - Stay within the credit caps in config.json.
 - Save the updated workspace when you finish.
 
 Connectors this run needs: <the tools listed in config.json, by name>
 Lead store: <CRM name, or the sheet's location>
 Write the report and the notes for reps in: <language>
-Rep notifications: <draft only | send to the channel in config.json>
-Send the report to: <channel or address>
+Messages (rep digests and the report): as notifications in config.json says
+Report goes to: <channel or address already listed in config.json>
 ```
 
 Do not hand over or schedule this prompt until `validate` reports
@@ -1444,7 +1552,9 @@ later. `schedule.time` and `schedule.cron` hold the plan and may be filled
 before anything is scheduled; `schedule.task_reference` is filled only when
 the task really exists, and an empty one means "not scheduled yet". Set
 `goals.start_date` to the first scheduled day, then set
-`setup.steps.schedule` to true.
+`setup.steps.schedule` to true. Before that day `quota` asks for nothing and
+says so. With no start date at all, the first month counts from the first
+run in the ledger, so a pilot late in the month is not reported as behind.
 
 To tell the user the daily numbers before a start date exists, run
 `quota --date <a working day early next month>` and read `typical_per_day`;
@@ -1452,9 +1562,31 @@ today's `target_today` describes a month already under way.
 
 If the workspace is ready but the assistant cannot schedule anything in the
 current environment, say so plainly, give the user the filled-in prompt, and
-explain the one-click alternative: opening a chat each morning and sending
-"run today's leads". Leave `setup.steps.schedule` false and write the plan as
-an open item.
+explain the alternative: opening a chat each working morning and sending
+that prompt. A bare "run today's leads" works only where the assistant
+already knows where the workspace is, for example a project whose
+instructions name it. Set `goals.start_date` to the first day they will do
+that, leave `setup.steps.schedule` false and write the plan as an open item.
+
+## The weekly review
+
+Offer it when the daily schedule is created: a second task, once a week,
+after the last working day's run.
+
+```
+Run the ai-sdr skill in REVIEW mode.
+
+Workspace: <exact location>
+Company: <name>
+
+This is an unattended review. Read references/review-and-tuning.md, run
+stats for the last 30 days, and write what you found and what you propose
+to reports/review-<date>.md. Propose only: do not change icp.md, config.json
+scoring or the schedule, and do not source or deliver leads.
+```
+
+Changes to who is targeted wait for the user's yes, as in an interactive
+review.
 
 ## After it is live
 
@@ -1495,16 +1627,27 @@ first; this file tells you how to use them.
   do not rebuild a workspace from memory, because a run without the ledger
   and exclusions will re-deliver old leads and contact clients.
 - **Use a scratch folder** for today's working files (`raw.json`,
-  `shortlist.json`, `enriched.json`, `result.json`). They are disposable: the
+  `shortlist.json`, `people.json`, `enriched.json`, `result.json`). They are disposable: the
   scripts copy everything worth keeping into the workspace (`ledger.csv`,
   `backlog.json`, `seen.json`, `runs.json`, the report).
 - **Use the date you were given.** When the scheduled prompt names a date,
   pass `--date YYYY-MM-DD` to every command below except `validate`.
   Otherwise the scripts use today in `locale.timezone`.
-- **Do not edit `icp.md`, `config.json` scoring or `exclusions.csv` on your
-  own in an unattended run**, with one exception: add a company you discover
-  to be a customer or an open deal to `exclusions.csv`. Everything else is a
-  proposal for the report.
+- **Do not edit `icp.md` or `config.json` scoring on your own in an
+  unattended run**, and never remove or change a row of `exclusions.csv`.
+  Adding rows to `exclusions.csv` is always allowed, because a new row can
+  only stop a contact: a customer or open deal found in the CRM (`client`,
+  `open_deal`), a company another rep already owns (`open_deal`, with the
+  owner in `note`), and every opt-out, unsubscribe or complaint (`dnc`).
+  Everything else is a proposal for the report.
+- **Pick up opt-outs first.** Where the CRM or the sending tool records
+  unsubscribes, bounces marked "do not contact" or complaints, read the ones
+  since the last run and add them as `dnc` rows before sourcing.
+- **A second run the same day, on request.** When the user asks for more
+  leads after today's run, agree how many, run `precheck` and `pipeline` with
+  `--ignore-quota`, start the credit count from today's entry in
+  `runs.json`, and add to `reports/<date>.notes.md` instead of replacing it.
+  `commit` and `report` then describe the whole day.
 
 ## Step by step
 
@@ -1515,7 +1658,8 @@ python scripts/sdr.py validate -w <workspace>
 python scripts/sdr.py quota    -w <workspace>
 ```
 
-- `validate` errors, or `ready_for_daily_run: false`: stop and report them.
+- `validate` errors, or `ready_for_daily_run: false`: stop and report them
+  (the supervised pilot in `scheduling.md` is the one exception).
   Warnings do not stop the run. Put in "Needs your attention" every warning
   a human has to act on that the previous report did not already list (all
   of them when there is no previous report). A mismatch between `icp.md` and
@@ -1532,7 +1676,8 @@ python scripts/sdr.py quota    -w <workspace>
 ### 2. Check budgets
 
 Call each data tool's usage or credits function if it has one, and note the
-starting balance. Skip any tool below its floor in
+starting balance. This covers every tool that bills per call, including
+paid search, page readers and scrapers. Skip any tool below its floor in
 `budget.stop_when_remaining_below`, and stop using a tool once today's spend
 reaches `budget.daily_credit_caps`. If neither is set, work to a cap of three
 reveals per lead still owed today, and say in the report that no budget is
@@ -1603,6 +1748,7 @@ source.
 | A page you opened and read | the page's URL | the date of the event; the publication date when the page does not give one |
 | A search or news tool's result (headline, link, date) that you could not or did not open | the link | the result's publication date. It counts only if the headline itself states the event about this company; say "reported on <date>" in `why_now`, not "happened on" |
 | A field from a data tool (a job count, a funding record, a job-change date) | `tool:<tool name>` | the tool's own date. No date: no signal; it goes in the note |
+| A live page with no date anywhere (a job ad, a careers page, a "we are hiring" banner) | not a signal | none: never use today's date, or the date you read it. It can support a `fit` criterion and goes in the note as "open role seen on <date read>, posting date not shown" |
 | A rumour, a forum post, a claim with no link | not a signal | mention it in the handoff note as unverified |
 
 Open the page whenever you can; the second row is for when you cannot.
@@ -1731,12 +1877,17 @@ Run the waterfall from `tool-stack.md` on the people left. For each, record:
   email, and anything else as unverified. Two details matter: when a finder
   reports both "valid" and "accept all" for the same address, write
   `accept_all` (the server accepts every address, so the check proves
-  nothing); and when a finder was tried and found nothing, leave `email`
-  empty and write `"email_status": "not_found"`. An empty status means
+  nothing), or copy the tool's flag as `"accept_all": true` and the script
+  does it for you; and when a finder was tried and found nothing, leave
+  `email` empty and write `"email_status": "not_found"`. An empty status means
   nobody looked yet, and the two are treated differently in step 7.
 - If the finder returns an address on a different domain from the company's
-  (the company mails from another domain), keep it, and say so in the note:
-  `audit` warns about it so the rep checks before sending.
+  (the company mails from another domain), keep it only when something you
+  read ties that domain to this company (the finder names the company, or
+  its site uses the domain), and say so in the note: `audit` warns about it
+  so the rep checks before sending. Otherwise leave `email` empty and note
+  which tool returned what. An address on the domain of an excluded company
+  is dropped by the script whatever the company field says.
 - `phone`, with `phone_type` when the source says what the number is:
   `mobile` or `direct` for the person's own line, `switchboard` for a main
   company line. If the source does not say, leave `phone_type` out and say
@@ -1786,7 +1937,9 @@ out of Hot (`score_73_of_75`, `no_verified_contact`, `no_fresh_signal`,
 whose blockers would all clear with a verified email (`no_verified_contact`,
 alone or with a score a few points short for the same reason) is worth one
 more enrichment attempt with the next provider in `tools.email_finder`, if
-there is one, then re-run `pipeline`.
+there is one, then re-run `pipeline`. Re-run it from `enriched.json` with the
+same `--out` file: the wording and CRM ids already written there for a lead
+that keeps its tier are carried over.
 `account_has_do_not_contact_person` means someone else at that company asked
 not to be contacted: deliver the lead, and say so in the note.
 `soft_exclusion:<rule>` means the company falls under a soft Anti-ICP rule:
@@ -1854,7 +2007,8 @@ and the day's credits are not counted twice. To correct the wording of a
 lead delivered today, edit `why_now`, `opener` or `handoff_note` in
 `result.json` and run `commit` again: it updates the ledger, the lead sheet
 and the report's copy, and leaves the reps' own columns alone. (With a CRM,
-update the record there too.) Do not edit the workspace CSV files by hand. A
+update the record there too.) Do not edit the workspace CSV files by hand,
+apart from adding rows to `exclusions.csv`. A
 ledger written by an older version of the script is upgraded to the current
 columns automatically.
 
@@ -1909,6 +2063,9 @@ the same way.
 | A tool returned a phone number without saying what kind | Keep it, leave `phone_type` out, say "number unconfirmed" in the note. It does not make the lead Hot. |
 | A fact has a tool as its only source | Fine for `fit`. As a signal, `tool:<name>` with the tool's date; no date, no signal. |
 | A rumour or unsourced claim | Never in `signals`. One line in the note, marked unverified. |
+| A job ad or page that shows the event but no date | Not a signal, and no date of your own. It may support a `fit` criterion; the note says the posting date is not shown. |
+| The only address found is a shared mailbox (`info@`, `sales@`) | Keep it for the note. It is no contact route: the person needs a named email, their own phone or a profile link to be delivered. |
+| The finder's address is on another company's domain | Keep it only with evidence both belong to the same company; otherwise leave the email empty. |
 | `icp.md` and `config.json` disagree | `config.json` is what the scripts enforce; follow it today and report the mismatch. `validate` finds mismatched ids and title keywords; report any other you notice. |
 | The run is short of target and the remaining candidates are weak | Deliver fewer. Say what was missing. |
 
@@ -1917,6 +2074,8 @@ the same way.
 | Problem | Do this |
 |---|---|
 | A data tool is out of credits or erroring | Use the next tool for that job in `config.json` `tools`. If none is left, continue with free research and deliver fewer. |
+| A tool refuses a filter or caps results because of the plan | Not an error: do not retry. Search without that feature (split by city or sub-industry), and report the limit once under "Needs your attention". |
+| The saved workspace could not be written back (drive upload or push failed) | Say so at the top of the report, name the files, and attach them. The next run must not start from yesterday's ledger. |
 | Search returns the same companies as previous days | Change the angle: another trigger, sub-industry, city or size band. Note the exhausted recipe for the report. |
 | Many candidates fail the same must-have | The search filter is looser than the ICP. Tighten the filter rather than paying to research misses. |
 | Almost nothing reaches Hot | Report which blocker dominates (`no_fresh_signal`, `no_verified_contact`, `not_a_decision_role`, or scores a few points short). This is a tuning question for the user, not something to fix by lowering the bar mid-run. |
@@ -2162,7 +2321,7 @@ leave out anything unknown rather than guessing.
 ```json
 {
   "company": "Acme Logistics",
-  "domain": "acme-logistics.com",
+  "domain": "acme-logistics.test",
   "country": "Egypt",
   "industry": "Last-mile delivery",
   "employees": 180,
@@ -2170,7 +2329,7 @@ leave out anything unknown rather than guessing.
   "contact_name": "Sara Hassan",
   "title": "Chief Operating Officer",
   "dmu_role": "economic_buyer",
-  "email": "sara@acme-logistics.com",
+  "email": "sara@acme-logistics.test",
   "email_status": "verified",
   "phone": "+20 10 0000 0000",
   "phone_type": "direct",
@@ -2211,8 +2370,11 @@ Field rules:
   `valid` and `deliverable` as **verified**; `accept_all`, `catch-all` and
   `risky` as **accept-all** (the server accepts any address, so it may still
   bounce); `invalid`, `undeliverable` and `not_found` as **no email**; and
-  anything else as **unverified**. Results and the ledger carry one of
-  `verified`, `accept_all`, `unverified` or `not_found`.
+  anything else as **unverified**. `"accept_all": true` beside a "valid"
+  status makes it accept-all. A shared mailbox (`info@`, `sales@`, `hr@`)
+  becomes **generic**: it is kept for the note, earns no points and is not a
+  contact route. Results and the ledger carry one of `verified`,
+  `accept_all`, `unverified`, `generic` or `not_found`.
 - `phone_type`: `direct` or `mobile` when the source says the number is the
   person's own; `switchboard` for a main company line, which is kept for the
   note but earns no points. Leave it out when the source does not say: the
@@ -2352,7 +2514,7 @@ A candidate is dropped, with the reason, if:
   whole company when it names nobody, and only that person when it has an
   `email`, `contact_name` or `linkedin_url`.
 - the row has a company name but no domain, and the candidate's name starts
-  with it or the reverse, such as "Bayzat" and "Bayzat Technologies"
+  with it or the reverse, such as "Norvik" and "Norvik Technologies"
   (`excluded_*_probable`)
 - the person has no email yet, works at the domain of a do-not-contact
   address, and their name matches the part before the @
@@ -2504,7 +2666,9 @@ Run it when asked, or as a second weekly schedule if the user wants one.
    - change title lists for the DMU
 5. **Get approval** for anything that changes who is targeted. Apply it to
    both `icp.md` and `config.json`, add a row to the ICP change log, and run
-   `validate`.
+   `validate`. Companies `shortlist` rejected under the old rules are looked
+   at again by themselves once `scoring` or `anti_icp` changes. An
+   unattended review (see `scheduling.md`) stops at step 4.
 
 With fewer than about twenty outcomes, present the patterns as early signs
 rather than conclusions, and avoid changing several things at once: one
@@ -2597,7 +2761,8 @@ Keep only what a rep needs to make a relevant first contact.
 - `exclusions.csv` type `dnc` is absolute. An email or domain there is never
   delivered again, whatever the score.
 - When a rep or the CRM records an opt-out, unsubscribe or complaint, add it
-  to `exclusions.csv` at the next run or review.
+  to `exclusions.csv` at the next run or review. A scheduled run does this
+  by itself: adding a row is always allowed.
 - If a person asks to be removed or asks what is held about them, treat it as
   a request for the user to handle promptly; flag it in the report.
 
@@ -2926,6 +3091,7 @@ report; add the ones that worked here at the weekly review.
   },
   "budget": {
     "daily_credit_caps": {},
+    "free_tools": [],
     "stop_when_remaining_below": {},
     "credits_per_reveal": {},
     "notes": ""

@@ -418,10 +418,11 @@ def email_state(cand):
         return "", "invalid"
     if is_generic_mailbox(email):
         return email, "generic"
+    accepts_all = str(cand.get("accept_all") or "").strip().lower() in ("true", "1", "yes")
+    if status in CATCH_ALL_WORDS or (accepts_all and status in VERIFIED_WORDS):
+        return email, "accept_all"  # the server accepts every address: "valid" proves nothing
     if status in VERIFIED_WORDS:
         return email, "verified"
-    if status in CATCH_ALL_WORDS:
-        return email, "accept_all"
     return email, "unverified"
 
 
@@ -666,6 +667,7 @@ def compute_quota(cfg, ledger, day):
         start_from = "the first recorded run" if recorded else "today, the first run"
     prorated = (start.year, start.month) == (day.year, day.month) and \
         any(d < start for d in work_days)
+    not_started = day < start
     active = [d for d in work_days if d >= start] if prorated else work_days
     elapsed = len([d for d in active if d < day])
     this_month = month_rows(ledger, day)
@@ -685,13 +687,13 @@ def compute_quota(cfg, ledger, day):
                                if r.get("tier") == tier and r.get("date") == day.isoformat()])
         remaining = max(0, goal - delivered)
         base = full_goal / len(work_days) if work_days else 0.0
-        if not working_today or not days_left or (prorated and day < start):
+        if not working_today or not days_left or not_started:
             target = 0
         else:
             even = math.ceil((remaining + delivered_today) / len(days_left))
             cap = math.ceil(base * multiplier) if base else 0
             target = max(0, min(even, cap) - delivered_today)
-        expected = base * elapsed
+        expected = 0.0 if not_started else base * elapsed
         gap = delivered - delivered_today - expected
         pace = "on_track"
         if gap < -max(1.0, 0.1 * goal):
@@ -714,6 +716,9 @@ def compute_quota(cfg, ledger, day):
     if prorated:
         out["note"] = (f"First month: goals are prorated from {start_from} "
                        f"({start.isoformat()}), {len(active)} of {len(work_days)} working days.")
+    if not_started:
+        out["note"] = (f"goals.start_date is {start.isoformat()}: nothing is due before it. For a "
+                       "pilot or an extra batch, run precheck and pipeline with --ignore-quota.")
     if not working_today:
         out["note"] = "Not a working day in locale.work_days/holidays; nothing is due."
     return out
@@ -782,11 +787,15 @@ def exclusion_reason(index, cand):
             return f"excluded_{index['person'][key]}: this person is on the exclusion list"
     if domain and domain in index["domain"]:
         return f"excluded_{index['domain'][domain]}: domain is on the exclusion list"
+    mail_domain = norm_domain(email) if email else ""
+    if mail_domain and mail_domain not in FREE_MAIL and mail_domain in index["domain"]:
+        return (f"excluded_{index['domain'][mail_domain]}: the email address is on the domain of "
+                f"an excluded company ({mail_domain})")
     if name and name in index["name"]:
         return f"excluded_{index['name'][name]}: company is on the exclusion list"
     if name:
         # A row with no domain can only be matched by name, so match its longer
-        # and shorter forms too ("Bayzat" and "Bayzat Technologies").
+        # and shorter forms too ("Norvik" and "Norvik Technologies").
         tokens = name.split()
         for listed, kind in index["name_only"].items():
             other = listed.split()
@@ -821,6 +830,12 @@ def something_new(cand, row):
     return countable_phone(cand) and not str(row.get("phone") or "").strip()
 
 
+def model_stamp(cfg):
+    """Changes whenever the rules that reject a company change (scoring or Anti-ICP)."""
+    rules = json.dumps([cfg.get("scoring") or {}, cfg.get("anti_icp") or {}], sort_keys=True)
+    return hashlib.sha1(rules.encode("utf-8")).hexdigest()[:10]
+
+
 def dedupe(cfg, ws, candidates, day):
     rules = cfg.get("dedupe") or {}
     max_per_account = int(rules.get("max_contacts_per_account") or 2)
@@ -828,6 +843,7 @@ def dedupe(cfg, ws, candidates, day):
     recheck = int(rules.get("nurture_recheck_days") or 30)
     index = build_exclusion_index(ws)
     seen_cache = load_state(ws, "seen.json")
+    stamp = model_stamp(cfg)
 
     delivered_ids, recent_nurture, account_counts = set(), {}, {}
     delivered_contacts, last_delivery, nurture_accounts, known = set(), {}, {}, {}
@@ -893,6 +909,7 @@ def dedupe(cfg, ws, candidates, day):
                       "or on a newer sourced signal")
         elif remembered and parse_date(remembered.get("until")) and day <= parse_date(remembered["until"]) \
                 and remembered.get("date") != day.isoformat() \
+                and remembered.get("model") in (None, stamp) \
                 and not new_signal_since(cand, parse_date(remembered.get("date"))):
             reason = (f"recently_rejected: {remembered.get('reason')} "
                       f"(on {remembered.get('date')}, rechecked after {remembered.get('until')})")
@@ -1068,7 +1085,8 @@ def score_candidate(cfg, cand, day, stage="full"):
     elif state == "invalid":
         flags.append("invalid_email_ignored")
     reach = 0.0
-    if email:
+    personal_email = bool(email) and state != "generic"
+    if personal_email:
         key = {"verified": "email_verified", "accept_all": "email_accept_all"}.get(
             state, "email_unverified")
         reach += float(reach_points_cfg.get(key) or 0)
@@ -1141,7 +1159,7 @@ def score_candidate(cfg, cand, day, stage="full"):
             hot_blockers.append("unverified_must_have")
         if not hot_blockers:
             tier = "hot"
-        elif score >= warm_min and (email or has_phone or has_linkedin):
+        elif score >= warm_min and (personal_email or has_phone or has_linkedin):
             tier = "warm"
             flags += ["not_hot_because:" + b for b in hot_blockers]
         else:
@@ -1384,15 +1402,44 @@ def cmd_validate(args):
                 budget.get("daily_credit_caps") or budget.get("stop_when_remaining_below")):
             warnings.append("budget has no daily_credit_caps or stop_when_remaining_below: "
                             "nothing limits credit spend in an unattended run")
-        if not (cfg.get("locale") or {}).get("timezone"):
+        zone = (cfg.get("locale") or {}).get("timezone")
+        if not zone:
             warnings.append("locale.timezone is empty: 'today' will be computed in UTC")
+        else:
+            try:
+                from zoneinfo import ZoneInfo
+                ZoneInfo(zone)
+            except ImportError:
+                warnings.append("this Python has no zoneinfo module (needs 3.9+): 'today' is computed "
+                                "in UTC. Pass --date to every command")
+            except Exception:
+                warnings.append(f"locale.timezone '{zone}' is not a time zone this machine knows (a "
+                                "misspelling, or no time zone data installed): 'today' is computed in "
+                                "UTC. Fix the name, or pass --date to every command")
+        named = sorted({str(t).strip().lower() for job in ("company_search", "contact_search",
+                        "email_finder", "verifier", "signals") for t in (tools.get(job) or [])
+                        if str(t).strip()})
+        covered = {str(k).strip().lower() for key in ("daily_credit_caps", "stop_when_remaining_below")
+                   for k in (budget.get(key) or {})} | \
+            {str(t).strip().lower() for t in (budget.get("free_tools") or [])}
+        uncapped = [t for t in named if t not in covered]
+        if uncapped and (budget.get("daily_credit_caps") or budget.get("stop_when_remaining_below")):
+            warnings.append(f"tools with no entry in budget.daily_credit_caps: {uncapped}. Give each one "
+                            "that bills per call a cap (searches, page readers and scrapers count), "
+                            "and list the ones that cost nothing in budget.free_tools")
+        steps_now = ((cfg.get("setup") or {}).get("steps") or {})
+        if isinstance(steps_now, dict) and steps_now.get("schedule") and \
+                not str((cfg.get("schedule") or {}).get("task_reference") or "").strip():
+            warnings.append("setup.steps.schedule is true but schedule.task_reference is empty: "
+                            "nothing shows that a scheduled task exists")
         if language_key((cfg.get("locale") or {}).get("language")) is None:
             warnings.append(f"locale.language '{cfg['locale']['language']}' is not recognised: the "
                             "report's fixed labels will be English. Use en, ar-EG (Egyptian) or ar "
                             "(standard Arabic); your own notes can be in any language")
         location = str((cfg.get("storage") or {}).get("workspace_location") or "")
         if re.search(r"(^|[\\/])(tmp|temp|scratch|scratchpad|cache)([\\/]|$)", location.lower()) \
-                or location.lower().startswith(("/var/folders", "/private/var")):
+                or location.lower().startswith(("/var/folders", "/private/var", "/home/claude",
+                                                "/mnt/user-data", "/mnt/data", "/home/sandbox")):
             warnings.append("storage.workspace_location looks like a temporary folder: a scheduled run "
                             "on a clean machine will not find the ledger. Move the workspace "
                             "somewhere that persists before scheduling")
@@ -1400,6 +1447,16 @@ def cmd_validate(args):
                 errors.append("setup.steps.schedule is true while the workspace is in a temporary "
                               "folder: move it, update storage.workspace_location, then schedule")
         notify = cfg.get("notifications") or {}
+        mode = str((cfg.get("crm") or {}).get("write_mode") or "create_and_update_own")
+        if mode not in ("create_and_update_own", "create_only"):
+            warnings.append(f"crm.write_mode '{mode}' is not supported: use create_and_update_own "
+                            "or create_only. Nothing wider is allowed")
+        site = norm_domain((cfg.get("company") or {}).get("website"))
+        outside = [r for r in (notify.get("recipients") or [])
+                   if "@" in str(r) and site and norm_domain(r) != site]
+        if outside and str(notify.get("mode") or "draft").lower() == "send":
+            warnings.append(f"notifications.recipients outside {site}: {outside}. Lead data would be "
+                            "sent there: confirm each one with the user")
         if "mail" in str(notify.get("channel") or "").lower() and not notify.get("recipients"):
             warnings.append("notifications.channel is email but notifications.recipients is empty")
         no_email = [r["name"] for r in team if not r.get("email")]
@@ -1429,7 +1486,13 @@ def cmd_validate(args):
                 texts[name] = fh.read()
             body = "\n".join(ln for ln in texts[name].splitlines() if not ln.lstrip().startswith(">"))
             if "TODO" in body:
-                warnings.append(f"{name} still contains TODO placeholders")
+                flag = {"company-profile.md": "brief", "icp.md": "targeting_approved"}[name]
+                done = ((cfg.get("setup") or {}).get("steps") or {}) if cfg else {}
+                if isinstance(done, dict) and done.get(flag):
+                    warnings.append(f"{name} still contains TODO placeholders although "
+                                    f"setup.steps.{flag} is true: the flag is not earned yet")
+                else:
+                    warnings.append(f"{name} still contains TODO placeholders")
             unanswered = len(re.findall(r"\bOPEN:", body))
             if unanswered:
                 warnings.append(f"{name} has {unanswered} item(s) marked OPEN: (asked, not yet answered)")
@@ -1495,6 +1558,10 @@ def cmd_validate(args):
         out["open_items"] = open_items
     if errors:
         out["next"] = "Fix the errors, then run validate again."
+    elif blocking == ["pilot"] and not not_ready:
+        out["next"] = ("Run the supervised pilot now (references/scheduling.md): one full daily run "
+                       "with the user watching. Set setup.steps.pilot to true after they have seen "
+                       "the leads. Do not schedule or run unattended before that.")
     elif blocking:
         out["next"] = (f"Resume Setup at step: {blocking[0]}. Close its open items; do not repeat "
                        "what is already written. Do not start a daily run yet.")
@@ -1544,7 +1611,7 @@ def cmd_shortlist(args):
             soft = any(f.startswith("cannot_reach_warm") for f in cand["flags"])
             days = int(rules.get("nurture_recheck_days") or 30) if soft else \
                 int(rules.get("disqualified_recheck_days") or 180)
-            seen[account] = {"date": day.isoformat(), "reason": reason,
+            seen[account] = {"date": day.isoformat(), "reason": reason, "model": model_stamp(cfg),
                              "until": (day + dt.timedelta(days=days)).isoformat()}
     save_json(ws_path(ws, "seen.json"), seen)
 
@@ -1653,8 +1720,23 @@ def cmd_pipeline(args):
         deliver = hot + warm[:warm_target]
         held = warm[warm_target:]
     deliver = assign(cfg, ledger, deliver, day)
+    written = {}
+    if args.out and os.path.exists(args.out):
+        try:
+            earlier = load_json(args.out, "earlier result")
+            if isinstance(earlier, dict) and earlier.get("date") == day.isoformat():
+                written = {l.get("lead_id"): l for l in earlier.get("deliver") or [] if isinstance(l, dict)}
+        except SdrError:
+            written = {}
     for lead in deliver:
         lead.setdefault("crm_status", "pending" if has_crm(cfg) else "no_crm")
+        before = written.get(lead["lead_id"])
+        if before and before.get("tier") == lead["tier"]:
+            for field in ("why_now", "opener", "handoff_note", "crm_id"):
+                if before.get(field):
+                    lead[field] = before[field]  # what was written into the result file wins
+            if before.get("crm_id") and before.get("crm_status"):
+                lead["crm_status"] = before["crm_status"]
     reasons = {}
     for item in dropped:
         code = drop_code(item["reason"])
@@ -2045,7 +2127,7 @@ def _commit(args):
             row_day = parse_date(row.get("date"))
             if row_day and (day - row_day).days <= recheck:
                 shelved.add(row.get("lead_id"))
-    rows, sheet, retry, skipped, amended = [], [], [], 0, {}
+    rows, sheet, retry, skipped, amended, unconfirmed = [], [], [], 0, {}, 0
     for lead in data.get("deliver") or []:
         lid = lead.get("lead_id") or lead_id(lead)
         status = str(lead.get("crm_status") or "").lower()
@@ -2054,8 +2136,10 @@ def _commit(args):
             # delivered earlier today: later wording replaces the earlier wording
             amended[lid] = dict(ledger_row(lead, day),
                                 handoff_note=str(lead.get("handoff_note") or "").strip())
-        elif status in ("failed", "error"):
-            retry.append(lead)  # CRM write failed: try again on the next run
+        elif status in ("failed", "error") or (crm and status != "synced" and not lead.get("crm_id")):
+            # the CRM write failed or was never confirmed: not delivered, tried again next run
+            unconfirmed += 0 if status in ("failed", "error") else 1
+            retry.append(lead)
         else:
             if not crm:
                 lead["crm_status"] = "no_crm"
@@ -2095,7 +2179,12 @@ def _commit(args):
         log["targets"] = {t: quota["tiers"][t]["target_today"] for t in DELIVERED_TIERS
                           if t in quota["tiers"]}
     summary = data.get("summary") or {}
-    log["scored"] = max(int(log.get("scored") or 0), int(summary.get("input") or 0))
+    ids = {l.get("lead_id") for key in ("deliver", "held", "waiting", "nurture", "dropped")
+           for l in (data.get(key) or []) if isinstance(l, dict) and l.get("lead_id")}
+    if ids:
+        log["scored_ids"] = sorted(set(log.get("scored_ids") or []) | ids)
+    log["scored"] = max(int(log.get("scored") or 0), int(summary.get("input") or 0),
+                        len(log.get("scored_ids") or []))
     log["nurture"] = max(int(log.get("nurture") or 0), len(data.get("nurture") or []))
     log["held"] = len([b for b in backlog if not is_waiting(b)])
     log["waiting"] = len([b for b in backlog if is_waiting(b)])
@@ -2111,9 +2200,10 @@ def _commit(args):
                 merged[tool] = max(merged.get(tool, 0), value) if key == "credits_used" else value
             log[key] = merged
     extras = log.setdefault("leads", {})
+    queued_again = {l.get("lead_id") or lead_id(l) for l in retry}
     for lead in data.get("deliver") or []:
         lid = lead.get("lead_id") or lead_id(lead)
-        if str(lead.get("crm_status") or "").lower() not in ("failed", "error"):
+        if lid not in queued_again:
             extras[lid] = {"task_due": lead.get("task_due", ""),
                            "handoff_note": str(lead.get("handoff_note") or "").strip(),
                            "flags": list(lead.get("flags") or [])}
@@ -2123,8 +2213,12 @@ def _commit(args):
           "nurture_recorded": len(nurture_rows), "already_in_ledger": skipped,
           "wording_updated": bool(reworded),
           "held_for_next_run": log["held"], "waiting_for_lookup": log["waiting"],
-          "crm_failures_to_retry": len(retry),
-          "lead_sheet": None if crm else "lead-sheet.csv"})
+          "crm_failures_to_retry": len(retry), "crm_writes_not_confirmed": unconfirmed,
+          "lead_sheet": None if crm else "lead-sheet.csv",
+          **({"warning": f"{unconfirmed} lead(s) had no crm_status 'synced' and no crm_id, so they "
+                         "were not recorded as delivered. Write them to the CRM, set crm_id and "
+                         "crm_status, and run commit again; otherwise they are retried next run."}
+             if unconfirmed else {})})
 
 
 def cmd_report(args):

@@ -26,10 +26,10 @@ def run(*argv, full=False):
 
 def candidate(**over):
     base = {
-        "company": "Acme Logistics LLC", "domain": "acme-logistics.com",
+        "company": "Acme Logistics LLC", "domain": "acme-logistics.test",
         "country": "Egypt", "industry": "Logistics",
         "contact_name": "Sara Hassan", "title": "Chief Operating Officer",
-        "dmu_role": "economic_buyer", "email": "sara@acme-logistics.com",
+        "dmu_role": "economic_buyer", "email": "sara@acme-logistics.test",
         "email_status": "verified", "phone": "",
         "linkedin_url": "https://www.linkedin.com/in/sara-hassan/",
         "fit": {"industry": True, "company_size": True, "geography": True,
@@ -96,8 +96,8 @@ class Normalisation(unittest.TestCase):
         self.assertNotEqual(sdr.norm_company("Acme Foods"), sdr.norm_company("Acme Steel"))
 
     def test_domains(self):
-        self.assertEqual(sdr.norm_domain("https://WWW.Acme.com/about?x=1"), "acme.com")
-        self.assertEqual(sdr.norm_domain("sara@acme.com"), "acme.com")
+        self.assertEqual(sdr.norm_domain("https://WWW.Acme.TEST/about?x=1"), "acme.test")
+        self.assertEqual(sdr.norm_domain("sara@acme.test"), "acme.test")
 
     def test_linkedin(self):
         self.assertEqual(sdr.norm_linkedin("https://eg.linkedin.com/in/sara-hassan/?trk=x"),
@@ -109,7 +109,7 @@ class Normalisation(unittest.TestCase):
 
     def test_lead_id_is_stable(self):
         a = candidate()
-        b = candidate(linkedin_url="linkedin.com/in/sara-hassan", email="other@x.com")
+        b = candidate(linkedin_url="linkedin.com/in/sara-hassan", email="other@x.test")
         self.assertEqual(sdr.lead_id(a), sdr.lead_id(b))
 
 
@@ -156,23 +156,23 @@ class Dedupe(Base):
         return kept, [d["reason"].split(":")[0] for d in dropped]
 
     def test_existing_client_by_domain_and_name(self):
-        self.exclusions([{"type": "client", "company": "", "domain": "acme-logistics.com"},
+        self.exclusions([{"type": "client", "company": "", "domain": "acme-logistics.test"},
                          {"type": "competitor", "company": "Rival Systems Ltd", "domain": ""}])
         kept, why = self.reasons([candidate(),
-                                  candidate(company="RIVAL SYSTEMS", domain="rival.io",
-                                            email="x@rival.io", linkedin_url="", contact_name="X Y")])
+                                  candidate(company="RIVAL SYSTEMS", domain="rival.test",
+                                            email="x@rival.test", linkedin_url="", contact_name="X Y")])
         self.assertEqual(kept, [])
         self.assertEqual(why, ["excluded_client", "excluded_competitor"])
 
     def test_do_not_contact_email(self):
-        self.exclusions([{"type": "dnc", "email": "Sara@Acme-Logistics.com"}])
+        self.exclusions([{"type": "dnc", "email": "Sara@Acme-Logistics.TEST"}])
         _, why = self.reasons([candidate()])
         self.assertEqual(why, ["excluded_dnc"])
 
     def test_already_delivered_even_when_record_looks_different(self):
         self.ledger([{"date": "2026-02-01", "lead_id": "zzz", "tier": "warm",
-                      "company": "Acme Logistics", "domain": "acme-logistics.com",
-                      "contact_name": "Sara Hassan", "email": "sara@acme-logistics.com"}])
+                      "company": "Acme Logistics", "domain": "acme-logistics.test",
+                      "contact_name": "Sara Hassan", "email": "sara@acme-logistics.test"}])
         raw = candidate(email="", linkedin_url="")  # pre-enrichment: name and company only
         _, why = self.reasons([raw])
         self.assertEqual(why, ["already_delivered"])
@@ -180,7 +180,7 @@ class Dedupe(Base):
     def test_nurture_is_rechecked_after_window(self):
         lid = sdr.lead_id(candidate())
         row = {"date": "2026-03-01", "lead_id": lid, "tier": "nurture",
-               "email": "sara@acme-logistics.com"}
+               "email": "sara@acme-logistics.test"}
         self.ledger([row])
         self.assertEqual(self.reasons([candidate()])[1], ["recently_evaluated"])
         # something new is known about the person: a newer sourced signal, or a contact route
@@ -198,14 +198,14 @@ class Dedupe(Base):
 
     def test_account_cap_and_batch_duplicates(self):
         self.cfg["dedupe"]["max_contacts_per_account"] = 2
-        people = [candidate(contact_name=f"Person {i}", email=f"p{i}@acme-logistics.com",
+        people = [candidate(contact_name=f"Person {i}", email=f"p{i}@acme-logistics.test",
                             linkedin_url=f"linkedin.com/in/p{i}") for i in range(3)]
         kept, why = self.reasons(people + [dict(people[0])])
         self.assertEqual(len(kept), 3)  # the per-company cap is settled after scoring
         self.assertEqual(why, ["duplicate_in_batch"])
         self.assertEqual({k["_slots"] for k in kept}, {2})
         self.ledger([{"date": "2026-03-05", "lead_id": f"old{i}", "tier": "warm",
-                      "domain": "acme-logistics.com", "contact_name": f"Old {i}"} for i in range(2)])
+                      "domain": "acme-logistics.test", "contact_name": f"Old {i}"} for i in range(2)])
         kept, why = self.reasons(people)
         self.assertEqual((kept, set(why)), ([], {"account_cap"}))
 
@@ -276,9 +276,9 @@ class Scoring(Base):
 
 class Assignment(Base):
     def test_balanced_and_same_account_stays_together(self):
-        leads = [dict(candidate(company=f"C{i}", domain=f"c{i}.com"), tier="hot", score=80 - i)
+        leads = [dict(candidate(company=f"C{i}", domain=f"c{i}.test"), tier="hot", score=80 - i)
                  for i in range(4)]
-        leads.append(dict(candidate(company="C0", domain="c0.com", contact_name="Second"),
+        leads.append(dict(candidate(company="C0", domain="c0.test", contact_name="Second"),
                           tier="warm", score=60))
         out = sdr.assign(self.cfg, [], leads, DAY)
         owners = [l["owner"] for l in out if l["tier"] == "hot"]
@@ -303,7 +303,7 @@ class Assignment(Base):
 
     def test_weighted(self):
         self.cfg["team"][0]["weight"] = 3
-        leads = [dict(candidate(company=f"C{i}", domain=f"c{i}.com"), tier="warm", score=60)
+        leads = [dict(candidate(company=f"C{i}", domain=f"c{i}.test"), tier="warm", score=60)
                  for i in range(8)]
         owners = [l["owner"] for l in sdr.assign(self.cfg, [], leads, DAY)]
         self.assertEqual(owners.count("Omar"), 6)
@@ -321,16 +321,16 @@ class EndToEnd(Base):
     def test_shortlist_pipeline_commit_report(self):
         self.cfg["goals"]["monthly"] = {"hot": 22, "warm": 22}  # 1 hot + 1 warm per day
         self.save_cfg()
-        self.exclusions([{"type": "client", "domain": "client.com"}])
+        self.exclusions([{"type": "client", "domain": "client.test"}])
         raw = [
             candidate(),
-            candidate(company="Client", domain="client.com", contact_name="A", email="a@client.com",
+            candidate(company="Client", domain="client.test", contact_name="A", email="a@client.test",
                       linkedin_url=""),
-            candidate(company="Warm One", domain="w1.com", contact_name="B", email="b@w1.com",
+            candidate(company="Warm One", domain="w1.test", contact_name="B", email="b@w1.test",
                       linkedin_url="", signals=[]),
-            candidate(company="Warm Two", domain="w2.com", contact_name="C", email="c@w2.com",
+            candidate(company="Warm Two", domain="w2.test", contact_name="C", email="c@w2.test",
                       linkedin_url="", signals=[], fit=dict(candidate()["fit"], pain_evidence=None)),
-            candidate(company="Wrong Geo", domain="wg.com", contact_name="D", email="d@wg.com",
+            candidate(company="Wrong Geo", domain="wg.test", contact_name="D", email="d@wg.test",
                       linkedin_url="", fit=dict(candidate()["fit"], geography=False)),
         ]
         path = self.write_json("raw.json", raw)
@@ -398,10 +398,10 @@ class Guards(Base):
         return sdr.score_candidate(self.cfg, candidate(**over), DAY)
 
     def test_generic_mailbox_cannot_make_a_lead_hot(self):
-        result = self.score(email="info@acme-logistics.com")
+        result = self.score(email="info@acme-logistics.test")
         self.assertEqual(result["tier"], "warm")
         self.assertIn("generic_mailbox_not_counted_as_verified", result["flags"])
-        self.assertFalse(sdr.is_generic_mailbox("sara.info@acme.com"))
+        self.assertFalse(sdr.is_generic_mailbox("sara.info@acme.test"))
 
     def test_excluded_titles(self):
         self.assertEqual(self.score(title="Operations Intern")["tier"], "disqualified")
@@ -435,9 +435,9 @@ class Audit(Base):
             self.good(why_now=""),
             self.good(contact_name="John Doe", email="john@example.com", domain="example.com",
                       linkedin_url="linkedin.com/in/jd"),
-            self.good(sources=[], contact_name="B", email="b@acme-logistics.com",
+            self.good(sources=[], contact_name="B", email="b@acme-logistics.test",
                       linkedin_url="linkedin.com/in/b"),
-            self.good(tier="hot", signals=[], contact_name="C", email="c@acme-logistics.com",
+            self.good(tier="hot", signals=[], contact_name="C", email="c@acme-logistics.test",
                       linkedin_url="linkedin.com/in/c"),
         ]
         code, out = self.audit(leads)
@@ -448,14 +448,14 @@ class Audit(Base):
             self.assertIn(expected, problems)
 
     def test_warnings_do_not_block(self):
-        code, out = self.audit([self.good(email="sara@other-company.com", owner="")])
+        code, out = self.audit([self.good(email="sara@other-company.test", owner="")])
         notes = " | ".join(w["note"] for w in out["warnings"])
         self.assertEqual(code, 0)
         self.assertIn("differs from company domain", notes)
         self.assertIn("no owner assigned", notes)
 
     def test_exclusion_added_mid_run_is_caught(self):
-        self.exclusions([{"type": "open_deal", "domain": "acme-logistics.com"}])
+        self.exclusions([{"type": "open_deal", "domain": "acme-logistics.test"}])
         code, out = self.audit([self.good()])
         self.assertEqual(code, 1)
         self.assertIn("exclusion list", out["errors"][0]["problem"])
@@ -466,13 +466,13 @@ class Stats(Base):
         rows = []
         for i in range(6):
             rows.append({"date": "2026-03-0%d" % (i + 1), "lead_id": "id%d" % i,
-                         "tier": "hot" if i < 3 else "warm", "email": "p%d@x.com" % i,
+                         "tier": "hot" if i < 3 else "warm", "email": "p%d@x.test" % i,
                          "top_signal": "funding" if i % 2 == 0 else "expansion",
                          "sources": "apollo;hunter", "owner": "Omar"})
         self.ledger(rows)
         with open(os.path.join(self.ws, "outcomes.csv"), "w", encoding="utf-8") as fh:
             fh.write("lead_id,email,outcome,reason,updated\n"
-                     "id0,,meeting,,\nid1,,Won,,\n,p2@x.com,contacted,,\n"
+                     "id0,,meeting,,\nid1,,Won,,\n,p2@x.test,contacted,,\n"
                      "id3,,disqualified,too small,\n")
         _, out = run("stats", "-w", self.ws, "--date", "2026-03-10")
         stats = json.loads(out)
@@ -508,10 +508,10 @@ class FieldLessons(Base):
         return sdr.load_json(out_path)
 
     def test_do_not_contact_person_is_caught_before_any_reveal(self):
-        self.exclusions([{"type": "dnc", "email": "hany@acme-logistics.com"}])
+        self.exclusions([{"type": "dnc", "email": "hany@acme-logistics.test"}])
         hany = candidate(contact_name="Hany Mahmoud", email="", email_status="",
                          linkedin_url="linkedin.com/in/hany-m")
-        rania = candidate(contact_name="Rania Fathy", email="rania@acme-logistics.com",
+        rania = candidate(contact_name="Rania Fathy", email="rania@acme-logistics.test",
                           linkedin_url="linkedin.com/in/rania-f")
         result = self.pipeline([hany, rania])
         self.assertIn("excluded_dnc_probable", result["dropped"][0]["reason"])
@@ -524,21 +524,21 @@ class FieldLessons(Base):
         self.exclusions([{"type": "dnc", "company": "Acme Logistics", "contact_name": "Sara Hassan"},
                          {"type": "dnc", "linkedin_url": "https://linkedin.com/in/omar-x/"}])
         result = self.pipeline([candidate(email="", email_status=""),
-                                candidate(company="Other", domain="other.com", contact_name="Omar X",
-                                          email="o@other.com", linkedin_url="linkedin.com/in/omar-x")])
+                                candidate(company="Other", domain="other.test", contact_name="Omar X",
+                                          email="o@other.test", linkedin_url="linkedin.com/in/omar-x")])
         self.assertEqual(len(result["deliver"]), 0)
         self.assertEqual(len(result["dropped"]), 2)
 
     def test_name_only_exclusion_matches_longer_names(self):
-        self.exclusions([{"type": "competitor", "company": "Bayzat"}])
-        short = self.shortlist([company(company="Bayzat Technologies", domain="bayzat.com"),
-                                company(company="Bay Area Movers", domain="bam.com")])
+        self.exclusions([{"type": "competitor", "company": "Norvik"}])
+        short = self.shortlist([company(company="Norvik Technologies", domain="norvik.test"),
+                                company(company="Bay Area Movers", domain="bam.test")])
         self.assertEqual([c["company"] for c in short["enrich_these"]], ["Bay Area Movers"])
         self.assertIn("excluded_competitor_probable", short["dropped"][0]["reason"])
 
     def test_delivered_and_rejected_companies_are_not_researched_again(self):
         self.ledger([{"date": "2026-03-03", "lead_id": "x", "tier": "warm", "company": "Acme Logistics",
-                      "domain": "acme-logistics.com", "contact_name": "Mostafa Kamel", "owner": "Omar"}])
+                      "domain": "acme-logistics.test", "contact_name": "Mostafa Kamel", "owner": "Omar"}])
         wrong_geo = company(company="Atlas", domain="atlas.ma",
                             fit=dict(candidate()["fit"], geography=False))
         first = self.shortlist([company(), wrong_geo])
@@ -562,7 +562,7 @@ class FieldLessons(Base):
         self.assertEqual(short["enrich_these"], [])
         self.assertIn("cannot_reach_warm", short["dropped"][0]["reason"])
         # unknowns that could still make it Warm are a reason to check, not to shelve
-        maybe = company(company="Maybe Co", domain="maybe.com", signals=[],
+        maybe = company(company="Maybe Co", domain="maybe.test", signals=[],
                         fit={"industry": True, "geography": True})
         short = self.shortlist([maybe])
         self.assertEqual(len(short["enrich_these"]), 1)
@@ -573,11 +573,11 @@ class FieldLessons(Base):
         self.cfg["dmu"]["approach_first"] = "champion"
         self.save_cfg()
         intern = candidate(contact_name="Nour", title="Operations Intern", dmu_role="user",
-                           email="n@acme-logistics.com", linkedin_url="linkedin.com/in/n")
+                           email="n@acme-logistics.test", linkedin_url="linkedin.com/in/n")
         champ = candidate(contact_name="Youssef", title="Fleet Manager", dmu_role="champion",
-                          email="y@acme-logistics.com", linkedin_url="linkedin.com/in/y", signals=[])
+                          email="y@acme-logistics.test", linkedin_url="linkedin.com/in/y", signals=[])
         champ2 = candidate(contact_name="Hoda", title="Dispatch Lead", dmu_role="champion",
-                           email="h@acme-logistics.com", linkedin_url="linkedin.com/in/h", signals=[])
+                           email="h@acme-logistics.test", linkedin_url="linkedin.com/in/h", signals=[])
         buyer = candidate(contact_name="Dina", signals=[])
         result = self.pipeline([intern, champ2, champ, buyer])
         self.assertEqual(sorted(l["contact_name"] for l in result["deliver"]), ["Dina", "Hoda"])
@@ -585,11 +585,11 @@ class FieldLessons(Base):
         self.assertEqual(reasons, {"Nour": "disqualified", "Youssef": "account_cap"})
 
     def test_precheck_says_who_is_worth_a_credit_and_writes_nothing(self):
-        self.exclusions([{"type": "dnc", "email": "hany@acme-logistics.com"}])
+        self.exclusions([{"type": "dnc", "email": "hany@acme-logistics.test"}])
         bare = dict(email="", email_status="")
         people = [candidate(contact_name="Hany Mahmoud", linkedin_url="linkedin.com/in/hm", **bare),
                   candidate(contact_name="Dina", linkedin_url="linkedin.com/in/d", **bare),
-                  candidate(company="Weak", domain="weak.com", contact_name="W", linkedin_url="",
+                  candidate(company="Weak", domain="weak.test", contact_name="W", linkedin_url="",
                             signals=[], fit={"industry": True, "geography": True, "company_size": True},
                             **bare)]
         self.cfg["scoring"]["tiers"]["warm"]["min_score"] = 60
@@ -619,7 +619,7 @@ class FieldLessons(Base):
             writer = csv.DictWriter(fh, fieldnames=old_fields)
             writer.writeheader()
             writer.writerow({"date": "2026-03-03", "lead_id": "old1", "tier": "warm", "company": "Old Co",
-                             "domain": "old.com", "contact_name": "Old Lead", "why_now": "kept"})
+                             "domain": "old.test", "contact_name": "Old Lead", "why_now": "kept"})
         result = self.pipeline([candidate()])
         result["deliver"][0].update(crm_status="synced", opener="Hello", handoff_note="Careful: see flag")
         result.update(credits_used={"hunter": 5}, balances={"hunter": 35})
@@ -634,17 +634,17 @@ class FieldLessons(Base):
         self.assertIn("hunter (5 used, 35 left)", report)
         self.assertIn("### Omar: 1 Hot, 0 Warm", report)
         self.assertIn("- Note: Careful: see flag", report)
-        self.assertIn("sara@acme-logistics.com (verified) |", report)
+        self.assertIn("sara@acme-logistics.test (verified) |", report)
 
     def test_precheck_says_which_field_would_change_the_tier(self):
         bare = dict(email="", email_status="")
         people = [candidate(contact_name="Email Is Enough", **bare),                       # 53+15 -> 80 with email
-                  candidate(contact_name="Needs Phone", company="B", domain="b.com",
+                  candidate(contact_name="Needs Phone", company="B", domain="b.test",
                             linkedin_url="linkedin.com/in/np", signals=[
                                 {"type": "expansion", "date": "2026-03-01", "source_url": "https://x.test/n"}],
                             fit={"industry": True, "company_size": True, "geography": True,
                                  "business_model": True}, **bare),
-                  candidate(contact_name="No Route", company="C", domain="c.com", linkedin_url="",
+                  candidate(contact_name="No Route", company="C", domain="c.test", linkedin_url="",
                             signals=[], **bare)]
         out = json.loads(run("precheck", "-w", self.ws, "--in", self.write_json("p.json", people),
                              "--date", "2026-03-10")[1])
@@ -760,10 +760,10 @@ class FieldLessons(Base):
         self.cfg["team"][1]["segments"]["countries"] = ["Saudi Arabia"]
         self.cfg["routing"]["fallback_owner"] = "Omar"
         leads = [dict(candidate(country="KSA"), tier="warm", score=60),
-                 dict(candidate(company="B", domain="b.com", country="السعودية"), tier="warm", score=59),
-                 dict(candidate(company="C", domain="c.com", country="EG", routing_country="Saudi"),
+                 dict(candidate(company="B", domain="b.test", country="السعودية"), tier="warm", score=59),
+                 dict(candidate(company="C", domain="c.test", country="EG", routing_country="Saudi"),
                       tier="warm", score=58),
-                 dict(candidate(company="D", domain="d.com", country="مصر"), tier="warm", score=57)]
+                 dict(candidate(company="D", domain="d.test", country="مصر"), tier="warm", score=57)]
         owners = [l["owner"] for l in sdr.assign(self.cfg, [], [dict(l) for l in leads], DAY)]
         self.assertEqual(owners, ["Laila", "Laila", "Omar", "Omar"])  # routed by where the contact sits
         self.cfg["routing"]["route_by"] = "trigger_country"
@@ -1001,7 +1001,7 @@ class FieldLessons(Base):
         self.pipeline([bare], "2026-03-09")
         run("commit", "-w", self.ws, "--in", os.path.join(self.ws, "result.json"), "--date", "2026-03-09")
         self.assertEqual([r["tier"] for r in sdr.load_ledger(self.ws)], ["nurture"])
-        result = self.pipeline([dict(bare, email="sara@acme-logistics.com", email_status="valid")])
+        result = self.pipeline([dict(bare, email="sara@acme-logistics.test", email_status="valid")])
         self.assertEqual([d["tier"] for d in result["deliver"]], ["warm"])
         result["deliver"][0].update(crm_status="synced", why_now="x", opener="y", handoff_note="z")
         path = self.write_json("result.json", result)
@@ -1017,6 +1017,94 @@ class FieldLessons(Base):
             self.write_json("r.json", {"deliver": [], "held": [], "nurture": [dict(again, tier="nurture")]})
             run("commit", "-w", self.ws, "--in", os.path.join(self.ws, "r.json"), "--date", date)
         self.assertEqual([r["contact_name"] for r in sdr.load_ledger(self.ws)].count("Still Nurture"), 1)
+
+    def test_email_on_an_excluded_companys_domain_is_stopped(self):
+        self.exclusions([{"type": "client", "company": "Big Client", "domain": "bigclient.test"}])
+        lead = candidate(company="Prospect", domain="prospect.test", email="sara@bigclient.test")
+        _, dropped = sdr.dedupe(self.cfg, self.ws, [lead], DAY)
+        self.assertTrue(dropped and dropped[0]["reason"].startswith("excluded_client"))
+        self.assertIn("bigclient.test", dropped[0]["reason"])
+        ok = candidate(company="Prospect", domain="prospect.test", email="sara@other.test")
+        self.assertEqual(sdr.dedupe(self.cfg, self.ws, [ok], DAY)[1], [])
+
+    def test_accept_all_beats_valid_and_a_shared_mailbox_is_no_route(self):
+        both = candidate(email_status="valid", accept_all=True)
+        out = sdr.score_candidate(self.cfg, both, DAY)
+        self.assertEqual((out["email_status"], out["tier"]), ("accept_all", "warm"))
+        self.assertIn("not_hot_because:no_verified_contact", out["flags"])
+        shared = candidate(email="info@acme-logistics.test", linkedin_url="", signals=[])
+        out = sdr.score_candidate(self.cfg, shared, DAY)
+        self.assertEqual((out["tier"], out["breakdown"]["reach"]), ("nurture", 0))
+        self.assertIn("generic_mailbox_not_counted_as_verified", out["flags"])
+
+    def test_with_a_crm_only_a_confirmed_write_is_a_delivery(self):
+        result = self.pipeline([candidate(), candidate(company="B Co", domain="b.test",
+                                                       contact_name="B Person", email="b@b.test",
+                                                       linkedin_url="linkedin.com/in/b")])
+        self.assertEqual({d["crm_status"] for d in result["deliver"]}, {"pending"})
+        result["deliver"][0].update(crm_status="synced", crm_id="901")
+        path = self.write_json("result.json", result)
+        out = json.loads(run("commit", "-w", self.ws, "--in", path, "--date", "2026-03-10")[1])
+        self.assertEqual((out["committed"], out["crm_writes_not_confirmed"]), (1, 1))
+        self.assertIn("not recorded as delivered", out["warning"])
+        self.assertEqual(len(sdr.load_ledger(self.ws)), 1)
+        self.assertEqual(len(sdr.load_backlog(self.ws)), 1)  # offered again on the next run
+
+    def test_rerunning_pipeline_keeps_the_wording_already_written(self):
+        result = self.pipeline([candidate()])
+        result["deliver"][0].update(why_now="Raised on 1 March.", opener="Hello", handoff_note="Note")
+        self.write_json("result.json", result)
+        again = self.pipeline([candidate()])
+        self.assertEqual([again["deliver"][0][k] for k in ("why_now", "opener", "handoff_note")],
+                         ["Raised on 1 March.", "Hello", "Note"])
+
+    def test_a_rejection_does_not_outlive_the_rules_that_made_it(self):
+        firm = company(company="Small Co", domain="small.test",
+                       fit={"industry": False, "company_size": True, "geography": True})
+        self.assertEqual(self.shortlist([firm])["summary"]["drop_reasons"], {"failed_must_have": 1})
+        again = self.shortlist([firm], "2026-03-11")
+        self.assertEqual(again["summary"]["drop_reasons"], {"recently_rejected": 1})
+        for crit in self.cfg["scoring"]["fit"]["criteria"]:
+            if crit["id"] == "industry":
+                crit["must_have"] = False        # the ICP changed: industry is no longer required
+        self.save_cfg()
+        after = self.shortlist([firm], "2026-03-12")
+        self.assertNotIn("recently_rejected", after["summary"]["drop_reasons"])
+
+    def test_nothing_is_due_before_the_start_date_and_second_runs_add_up(self):
+        self.cfg["goals"]["start_date"] = "2026-04-05"
+        quota = sdr.compute_quota(self.cfg, [], DAY)
+        self.assertEqual(quota["target_today_total"], 0)
+        self.assertEqual(quota["tiers"]["warm"]["pace"], "on_track")
+        self.assertIn("nothing is due before it", quota["note"])
+        self.cfg["goals"]["start_date"] = "2026-01-01"
+        for i, name in enumerate(("One", "Two")):
+            lead = candidate(company=name, domain=f"{name.lower()}.test", contact_name=f"P {name}",
+                             email=f"p@{name.lower()}.test", linkedin_url=f"linkedin.com/in/p{i}")
+            result = self.pipeline([lead], "2026-03-10", "--ignore-quota")
+            result["deliver"][0].update(crm_status="synced", crm_id=str(i))
+            run("commit", "-w", self.ws, "--in", self.write_json("result.json", result),
+                "--date", "2026-03-10")
+        self.assertEqual(sdr.load_state(self.ws, "runs.json")["2026-03-10"]["scored"], 2)
+
+    def test_validate_points_at_the_pilot_and_at_uncapped_tools(self):
+        self.cfg["setup"]["steps"].update(pilot=False, schedule=False)
+        self.cfg["tools"].update(email_finder=["finder"], signals=["page reader"])
+        self.cfg["budget"]["daily_credit_caps"] = {"finder": 10}
+        self.cfg["locale"]["timezone"] = "Africa/Kairo"
+        self.save_cfg()
+        out = json.loads(run("validate", "-w", self.ws)[1])
+        self.assertIn("Run the supervised pilot now", out["next"])
+        warned = " | ".join(out["warnings"])
+        self.assertIn("'page reader'", warned)
+        self.assertNotIn("'finder'", warned.split("budget.daily_credit_caps:")[1].split(".")[0])
+        self.assertIn("Africa/Kairo", warned)
+        self.cfg["budget"]["free_tools"] = ["page reader", "web search"]
+        self.cfg["setup"]["steps"].update(pilot=True, schedule=True)
+        self.save_cfg()
+        warned = " | ".join(json.loads(run("validate", "-w", self.ws)[1])["warnings"])
+        self.assertNotIn("no entry in budget.daily_credit_caps", warned)
+        self.assertIn("schedule.task_reference is empty", warned)
 
     def test_first_month_without_a_start_date_counts_from_the_first_run(self):
         self.cfg["goals"]["monthly"] = {"hot": 23, "warm": 46}
@@ -1041,7 +1129,7 @@ class FieldLessons(Base):
         self.assertIn("failed_must_have:company_size", reason)
 
     def test_a_script_fault_is_one_readable_line(self):
-        path = self.write_json("bad.json", [{"company": "X", "domain": "x.com", "fit": "yes"}])
+        path = self.write_json("bad.json", [{"company": "X", "domain": "x.test", "fit": "yes"}])
         code, _, err = run("pipeline", "-w", self.ws, "--in", path, full=True)
         self.assertIn(code, (2, 3))
         self.assertNotIn("Traceback", err)
@@ -1079,6 +1167,13 @@ class FieldLessons(Base):
 
 class Package(unittest.TestCase):
     """dist/ai-sdr.zip is what people upload, so it must match the sources."""
+
+    def test_the_skill_and_the_plugin_carry_the_same_version(self):
+        with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
+            plugin = json.load(fh)["version"]
+        with open(os.path.join(ROOT, "skills", "ai-sdr", "SKILL.md"), encoding="utf-8") as fh:
+            head = fh.read().split("---")[1]
+        self.assertIn(f'version: "{plugin}"', head)
 
     def test_zip_matches_skill_folder(self):
         import zipfile

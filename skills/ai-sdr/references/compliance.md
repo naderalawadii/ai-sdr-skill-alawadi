@@ -37,7 +37,8 @@ Keep only what a rep needs to make a relevant first contact.
 - `exclusions.csv` type `dnc` is absolute. An email or domain there is never
   delivered again, whatever the score.
 - When a rep or the CRM records an opt-out, unsubscribe or complaint, add it
-  to `exclusions.csv` at the next run or review.
+  to `exclusions.csv` at the next run or review. A scheduled run does this
+  by itself: adding a row is always allowed.
 - If a person asks to be removed or asks what is held about them, treat it as
   a request for the user to handle promptly; flag it in the report.
 

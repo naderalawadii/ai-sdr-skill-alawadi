@@ -116,6 +116,7 @@
   },
   "budget": {
     "daily_credit_caps": {},
+    "free_tools": [],
     "stop_when_remaining_below": {},
     "credits_per_reveal": {},
     "notes": ""

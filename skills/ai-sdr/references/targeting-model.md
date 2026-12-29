@@ -208,7 +208,9 @@ The model has to be mirrored into scoring, with matching ids:
   has: the template ships `inbound_interest` and `website_visit`, which need
   first-party data, and technology signals need a technographic tool. List
   what you removed in `icp.md` as "not active yet", and revisit the list
-  after step 5.
+  after step 5, where each signal that stayed is tried once for real: a
+  signal the connected tools cannot put a date on is not active either. A
+  job ad with no posting date is the usual case.
 - Give every Anti-ICP rule, hard and soft, a short name in `icp.md` (for
   example `ride_hailing_platform`), and list the names in `config.json`
   under `anti_icp.hard` and `anti_icp.soft`. The name is what goes in a

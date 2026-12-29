@@ -35,7 +35,9 @@ Run it when asked, or as a second weekly schedule if the user wants one.
    - change title lists for the DMU
 5. **Get approval** for anything that changes who is targeted. Apply it to
    both `icp.md` and `config.json`, add a row to the ICP change log, and run
-   `validate`.
+   `validate`. Companies `shortlist` rejected under the old rules are looked
+   at again by themselves once `scoring` or `anti_icp` changes. An
+   unattended review (see `scheduling.md`) stops at step 4.
 
 With fewer than about twenty outcomes, present the patterns as early signs
 rather than conclusions, and avoid changing several things at once: one

@@ -5,7 +5,7 @@ to install or run the AI SDR skill. Follow the first section that matches
 where you are running, then go to "After installing".
 
 Before you install anything, tell the user in one or two sentences what this
-is and where it comes from: an open-source skill (Markdown instructions, five
+is and where it comes from: an open-source skill (Markdown instructions, seven
 templates and one Python script that uses only the standard library and makes
 no network calls). You may read `skills/ai-sdr/scripts/sdr.py` first if you
 want to confirm that.

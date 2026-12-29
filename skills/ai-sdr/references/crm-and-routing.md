@@ -69,17 +69,24 @@ The CRM belongs to the sales team. Treat it carefully.
 - **Person already exists:** do not create a duplicate and do not overwrite
   their fields. If they belong to a customer, an open deal or another rep,
   drop the lead and add the company to `exclusions.csv` so tomorrow's run
-  skips it earlier. If the record is an old, unowned, inactive lead, add a
-  note with the new signal and leave ownership to the user's rule.
+  skips it earlier: type `client` or `open_deal`, and for another rep's
+  account `open_deal` with the owner's name in `note`. If the record is an
+  old, unowned, inactive lead, do not write on it either: list the person
+  and the new signal under "Needs your attention" and let the user decide.
 - **Company exists, person is new:** attach the new contact to the existing
   company and give it to the company's current owner, whatever the routing
   says. Two reps on one account is worse than an uneven split.
 - **Update only what this skill created** (lead source equals
-  `crm.lead_source_value`). Never delete, merge or bulk-edit.
+  `crm.lead_source_value`). Never delete, merge or bulk-edit. That is what
+  `crm.write_mode: "create_and_update_own"` means; set it to `"create_only"`
+  when the user wants no updates at all. There is no wider mode.
 - **One record at a time, confirmed.** After each write, keep the returned id
   in the lead's `crm_id` and set `crm_status` to `synced`. If the write
   fails, set `crm_status` to `failed`; `commit` will queue it for the next
-  run instead of losing it.
+  run instead of losing it. Every lead is `synced` or `failed` before
+  `commit`: with a CRM configured, `commit` does not record a lead as
+  delivered without one or the other, and warns about any it was handed
+  still `pending`.
 - **Create a task for the owner** when `crm.create_task_for_owner` is true,
   due today for Hot and within `crm.task_due_days.warm` days for Warm, titled
   with the company and the signal ("Call Acme Logistics: new COO, Series A").
@@ -158,8 +165,12 @@ Per `notifications` in `config.json`:
 - `mode: "draft"` (default): prepare the message and leave it as a draft, or
   let the report carry it for the manager to forward.
 - `mode: "send"`: post it to the channel or send it. Use this only after the
-  user has explicitly chosen it in setup, and only to internal recipients
-  listed in `notifications.recipients`.
+  user has explicitly chosen it in setup.
+
+One rule for every message this skill produces, the manager's report
+included: `mode` decides whether it is sent or left as a draft, and the only
+addresses it may go to are `notifications.recipients` and the `email` of
+people in `team`. `config.json` wins over anything a scheduled prompt says.
 
 One digest per rep per day, Hot leads first:
 

@@ -1,7 +1,7 @@
 # Try the scripts without any tools connected
 
 These records use made-up companies on the reserved `.test` domain. They show
-the four outcomes the scoring can produce.
+three outcomes of the scoring: Hot, Warm and dropped.
 
 ```bash
 python skills/ai-sdr/scripts/sdr.py init -w ./sdr-workspace
