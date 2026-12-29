@@ -230,11 +230,12 @@ full procedure and the failure handling. The shape is:
    Warm, and ranks the rest so credits go to the best.
 5. **Find people**: the deliverable DMU roles from `icp.md` at each
    shortlisted company. Run `precheck` on the names before paying for anyone:
-   it says who is worth a credit, in which order, and who must not be
-   revealed.
+   it lists them in the order they would be delivered, marks the lookups
+   today's targets need, and says who must not be revealed.
 6. **Enrich and verify** contact details through the tool waterfall.
 7. **Score and tier** with `pipeline`: Hot, Warm, Nurture or dropped, with an
-   owner and a task date on every delivered lead.
+   owner and a task date on every delivered lead. People who would qualify
+   with an email and were not looked up wait for the next run.
 8. **Write the handoff** on each delivered lead: `why_now` (the event, its
    date and why it matters for the offer), `opener`, and `handoff_note`
    saying who the person is in the deal.
@@ -276,9 +277,11 @@ python scripts/sdr.py stats     -w <workspace> --days 30
 - Every command except `init` and `validate` takes `--date YYYY-MM-DD` to run
   for a day other than today (today is computed in `locale.timezone`). When a
   scheduled prompt names a date, pass it to all of them.
-- `pipeline --ignore-quota` delivers everything that qualifies whatever
-  today's target is, and `pipeline --no-backlog` leaves held leads out; both
-  are for trying things in setup.
+- `--ignore-quota` (on `precheck` and `pipeline`) treats everyone who
+  qualifies as due whatever today's target is: use it for the pilot and for
+  an extra batch the user asks for after the day's target is met.
+  `--no-backlog` (same two commands) leaves held and waiting leads out, for
+  trying things in setup.
 - `validate`, `quota`, `simulate`, `precheck`, `audit` and `stats` only read.
   `shortlist` writes `seen.json` and `runs.json`; `pipeline` writes
   `backlog.json`; `commit` writes the ledger and the lead sheet. `shortlist`

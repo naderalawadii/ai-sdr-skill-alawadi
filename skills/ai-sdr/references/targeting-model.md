@@ -222,6 +222,14 @@ The model has to be mirrored into scoring, with matching ids:
 - The title keywords on the "Title keywords to exclude" line of `icp.md` and
   the list in `dmu.exclude_title_keywords` must be the same words; `validate`
   compares them.
+- When the user's definition of Hot names a kind of evidence ("only when
+  they are hiring for it", "funding alone is not enough"), put those signal
+  types in `scoring.tiers.hot.requires_signal_types` (with
+  `or_signal_count: 2` when the user adds "or two triggers together") and
+  say so in the Hot definition in `icp.md`. Do not try to get the same effect from points
+  alone: a verified email, a direct phone and LinkedIn add 20 points
+  between them, so a weak signal still reaches Hot on a well-documented
+  contact. `simulate` shows this case as a finding when the list is empty.
 - `validate` warns when an id scored in `config.json` is not explained in
   `icp.md`. Keep the two in step.
 - Then set `"_template": false` and run `validate`.

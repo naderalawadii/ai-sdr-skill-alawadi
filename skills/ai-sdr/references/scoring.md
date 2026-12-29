@@ -143,6 +143,15 @@ Checked in this order:
 2. **Hot** if all of these hold:
    - score at least `tiers.hot.min_score` (default 75)
    - at least one fresh dated signal with a source
+   - when `tiers.hot.requires_signal_types` lists signal types, at least one
+     counted signal of a listed type. Use it when the user's rule is "Hot
+     only on intent" or "a funding round alone is not Hot": weights cannot
+     express that reliably, because a strong contact route adds up to 20
+     points. Empty (the default) means any fresh signal will do. For "that
+     signal, or two others together", also set `tiers.hot.or_signal_count`
+     to 2: that many different fresh signal types then stand in for a listed
+     one. The flag on a lead it holds back is
+     `not_hot_because:needs_signal:<types>`.
    - reachable: a verified email, or a phone number labelled `direct` or
      `mobile` (an accept-all email counts only if `accept_catch_all` is true)
    - `dmu_role` is in `tiers.hot.roles`
@@ -156,26 +165,35 @@ Checked in this order:
 A Warm lead carries one `not_hot_because:` flag for each thing that kept it
 out of Hot: `score_73_of_75`, `no_fresh_signal`, `no_verified_contact`,
 `not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`,
-`soft_exclusion`. Those flags are the fastest way to see what to fix, and
+`soft_exclusion`, `needs_signal:<types>`. Those flags are the fastest way to see what to fix, and
 near misses on score are worth a line in the report.
 
 **Check the thresholds against the weights.** After setting weights in setup,
 run `python scripts/sdr.py simulate -w <workspace>`. It scores made-up leads
 with the real config and writes nothing: the ideal lead, a full-fit company
-with each signal on its own and only a verified email, full fit with no
-signal, full fit minus each nice-to-have reached only through LinkedIn, and
-a company with nothing but the must-haves. The output has two lists:
+with each signal on its own, once with only a verified email and once with
+every contact route (verified email, direct phone and LinkedIn), pairs of
+signals, full fit with no signal, full fit minus each nice-to-have reached
+only through LinkedIn, and a company with nothing but the must-haves. The
+output has two lists:
 
 - `findings`: results that contradict what most people mean by Hot and Warm
-  (the ideal lead is not Hot, a fresh signal too weak to make an otherwise
-  ideal lead Hot, a full-fit company with a LinkedIn profile that is not
-  Warm). Fix each by changing weights or thresholds. Keep one only if the
-  user accepts it in plain words, and record that in the `icp.md` change
-  log. The template's own weights produce no findings.
-- `expect`: how the model behaves, with nothing to fix (an evergreen signal
-  never makes a lead Hot alone; a company missing a nice-to-have, with no
-  signal and only LinkedIn, waits in Nurture; whether a must-haves-only
-  company can be Hot; what a soft exclusion does). Read these to the user in
+  (the ideal lead is not Hot; a signal that makes a lead Hot only when a
+  direct phone happens to be found as well, so the tier depends on the
+  contact route and not on the signal; a fresh signal too weak to make an
+  otherwise ideal lead Hot whatever is found; a full-fit company with a
+  LinkedIn profile that is not Warm). Fix each by changing weights or
+  thresholds, or, when the user means "Hot needs this kind of signal", by
+  naming those signals in `tiers.hot.requires_signal_types`. Keep one only
+  if the user accepts it in plain words, and record that in the `icp.md`
+  change log. The template's own weights produce no findings.
+- `expect`: how the model behaves, with nothing to fix (which signals make a
+  lead Hot on their own; which never do because of
+  `requires_signal_types`; that two weaker signals add up to Hot together;
+  an evergreen signal never makes a lead Hot alone; a company missing a
+  nice-to-have, with no signal and only LinkedIn, waits in Nurture; whether
+  a must-haves-only company can be Hot; what a soft exclusion does). Read
+  these to the user in
   plain words as part of the approval ("a company that matches everything
   but has no visible pain will not be delivered until we find an email").
 
@@ -200,7 +218,10 @@ A candidate is dropped, with the reason, if:
   (`excluded_dnc_probable`)
 - the same person was already delivered: same LinkedIn URL, same email, or
   same name at the same company (`already_delivered`)
-- it scored Nurture within `dedupe.nurture_recheck_days` (`recently_evaluated`)
+- it scored Nurture within `dedupe.nurture_recheck_days`
+  (`recently_evaluated`), unless something new is known about the person: a
+  sourced signal newer than that day, or an email or phone the ledger row
+  did not have
 - it appears twice in today's batch (`duplicate_in_batch`)
 - the company already has `dedupe.max_contacts_per_account` delivered
   contacts within `dedupe.account_cooldown_days`, or more people qualified
@@ -239,7 +260,11 @@ target         = the smaller of the two; 0 on non-working days
 The cap stops a bad week turning into one huge, low-quality catch-up run.
 In the month of `goals.start_date`, the monthly goal is prorated to the
 working days from that date, so a run that starts on the 20th is not told it
-is three weeks behind.
+is three weeks behind. When `goals.start_date` is empty, the start is the
+first day anything was recorded in the ledger, or today for a workspace that
+has never run, so a pilot late in the month is measured the same way. Set
+`goals.start_date` when the schedule starts (setup step 7) if that should be
+a different day.
 `candidates_to_source` is the total target times `sourcing_multiplier`
 (default 3), because roughly two in three candidates fall out along the way.
 

@@ -138,6 +138,9 @@ LABELS = {
         "on_track": "on track", "behind": "behind", "ahead": "ahead",
         "not_work_day": "Not a working day: nothing was due.",
         "queued": "qualified leads are queued and will be offered first on the next run.",
+        "waiting": "Waiting for a contact lookup",
+        "waiting_text": "people who would qualify with an email were not looked up yet (cap or "
+                        "target reached). They are offered first on the next run.",
     },
     "ar": {
         "title": "تقرير الـ AI SDR اليومي", "company": "الشركة", "progress": "التقدم",
@@ -159,6 +162,9 @@ LABELS = {
         "on_track": "ماشي على الخطة", "behind": "متأخر", "ahead": "سابق الخطة",
         "not_work_day": "مش يوم شغل: مفيش مطلوب.",
         "queued": "Leads مؤهلة مستنية وهتتعرض الأول في الـ Run الجاي.",
+        "waiting": "مستنيين Lookup",
+        "waiting_text": "أشخاص هيتأهلوا لو اتلقى إيميلهم، ولسه ما اتعملهمش Lookup (الحد أو "
+                        "المطلوب اتقفل). هيتعرضوا الأول في الـ Run الجاي.",
     },
 }
 LABELS["ar_std"] = dict(LABELS["ar"], **{
@@ -172,6 +178,9 @@ LABELS["ar_std"] = dict(LABELS["ar"], **{
     "expected": "المتوقع قبل اليوم", "on_track": "على الخطة", "ahead": "متقدم على الخطة",
     "not_work_day": "ليس يوم عمل: لا شيء مطلوب.",
     "queued": "Leads مؤهلة في الانتظار وستُعرض أولاً في التشغيل القادم.",
+    "waiting": "في انتظار البحث عن بيانات التواصل",
+    "waiting_text": "أشخاص سيتأهلون إذا وُجد بريدهم، ولم يُبحث عنهم بعد (تم بلوغ الحد أو "
+                    "المطلوب). سيُعرضون أولاً في التشغيل القادم.",
 })
 
 
@@ -386,6 +395,17 @@ def direct_phone(cand):
 def is_generic_mailbox(email):
     local = norm_email(email).split("@")[0]
     return bool(local) and re.sub(r"[^a-z-]", "", local) in GENERIC_MAILBOXES
+
+
+def lookup_failed(cand):
+    """A finder was tried for this person and returned nothing (email_status says so)."""
+    status = re.sub(r"[\s-]+", "_", str(cand.get("email_status") or "").strip().lower())
+    return status in INVALID_WORDS
+
+
+def is_waiting(lead):
+    """A backlog entry that is waiting for a lookup, not a qualified lead that was held."""
+    return bool(lead.get("waiting_since")) and lead.get("tier") not in DELIVERED_TIERS
 
 
 def email_state(cand):
@@ -636,9 +656,16 @@ def compute_quota(cfg, ledger, day):
     work_days = month_work_days(cfg, day)
     working_today = is_work_day(cfg, day)
     days_left = [d for d in work_days if d >= day]
-    # A run that starts mid-month owes only the rest of that month's share.
+    # A run that starts mid-month owes only the rest of that month's share. With no
+    # goals.start_date, the start is the first day anything was recorded, or today.
     start = parse_date((cfg.get("goals") or {}).get("start_date"))
-    prorated = bool(start and (start.year, start.month) == (day.year, day.month))
+    start_from = "goals.start_date"
+    if not start:
+        recorded = [d for d in (parse_date(r.get("date")) for r in ledger) if d]
+        start = min(recorded) if recorded else day
+        start_from = "the first recorded run" if recorded else "today, the first run"
+    prorated = (start.year, start.month) == (day.year, day.month) and \
+        any(d < start for d in work_days)
     active = [d for d in work_days if d >= start] if prorated else work_days
     elapsed = len([d for d in active if d < day])
     this_month = month_rows(ledger, day)
@@ -685,7 +712,7 @@ def compute_quota(cfg, ledger, day):
     out["target_today_total"] = total
     out["candidates_to_source"] = math.ceil(total * sourcing)
     if prorated:
-        out["note"] = (f"First month: goals are prorated from goals.start_date "
+        out["note"] = (f"First month: goals are prorated from {start_from} "
                        f"({start.isoformat()}), {len(active)} of {len(work_days)} working days.")
     if not working_today:
         out["note"] = "Not a working day in locale.work_days/holidays; nothing is due."
@@ -785,6 +812,15 @@ def new_signal_since(cand, since):
     return False
 
 
+def something_new(cand, row):
+    """Has this person gained a signal or a contact route since the ledger row was written?"""
+    if new_signal_since(cand, parse_date(row.get("date"))):
+        return True
+    if email_state(cand)[1] not in ("none", "invalid") and not norm_email(row.get("email")):
+        return True
+    return countable_phone(cand) and not str(row.get("phone") or "").strip()
+
+
 def dedupe(cfg, ws, candidates, day):
     rules = cfg.get("dedupe") or {}
     max_per_account = int(rules.get("max_contacts_per_account") or 2)
@@ -793,7 +829,7 @@ def dedupe(cfg, ws, candidates, day):
     index = build_exclusion_index(ws)
     seen_cache = load_state(ws, "seen.json")
 
-    delivered_ids, recent_nurture, account_counts = set(), set(), {}
+    delivered_ids, recent_nurture, account_counts = set(), {}, {}
     delivered_contacts, last_delivery, nurture_accounts, known = set(), {}, {}, {}
     for row in load_ledger(ws):
         row_day = parse_date(row.get("date"))
@@ -812,7 +848,9 @@ def dedupe(cfg, ws, candidates, day):
                 if row_day and (account not in last_delivery or row_day > last_delivery[account]):
                     last_delivery[account] = row_day
         elif tier == "nurture" and age <= recheck:
-            recent_nurture.add(row.get("lead_id"))
+            # A row with no email and no failed lookup was never looked up: it does not block.
+            if norm_email(row.get("email")) or lookup_failed(row) or str(row.get("phone") or "").strip():
+                recent_nurture[row.get("lead_id")] = row
             if account and row_day:
                 nurture_accounts[account] = row_day
 
@@ -836,8 +874,9 @@ def dedupe(cfg, ws, candidates, day):
               or linkedin in delivered_contacts
               or person_key(cand.get("contact_name"), account) in delivered_contacts):
             reason = "already_delivered: this person is already in the ledger"
-        elif cand["lead_id"] in recent_nurture:
-            reason = f"recently_evaluated: scored below warm in the last {recheck} days"
+        elif cand["lead_id"] in recent_nurture and not something_new(cand, recent_nurture[cand["lead_id"]]):
+            reason = (f"recently_evaluated: scored below warm in the last {recheck} days; looked at "
+                      "again on a newer sourced signal or a newly found email or phone")
         elif cand["lead_id"] in seen:
             reason = "duplicate_in_batch"
         elif account and account_counts.get(account, 0) >= max_per_account:
@@ -919,6 +958,21 @@ def apply_account_cap(cfg, leads):
 # score
 # --------------------------------------------------------------------------
 
+def hot_signal_types(cfg):
+    """Signal types of which a Hot lead must show at least one. Empty: any fresh signal will do."""
+    hot = (((cfg.get("scoring") or {}).get("tiers") or {}).get("hot") or {})
+    return [str(t).strip().lower() for t in (hot.get("requires_signal_types") or []) if str(t).strip()]
+
+
+def hot_signal_count(cfg):
+    """How many different fresh signals together stand in for a required type. 0: none do."""
+    hot = (((cfg.get("scoring") or {}).get("tiers") or {}).get("hot") or {})
+    try:
+        return max(0, int(hot.get("or_signal_count") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def score_candidate(cfg, cand, day, stage="full"):
     scoring = cfg.get("scoring") or {}
     fit_cfg = scoring.get("fit") or {}
@@ -961,7 +1015,7 @@ def score_candidate(cfg, cand, day, stage="full"):
     # Timing: evidence that now is a good moment. No source, no points.
     signal_cfg = timing_cfg.get("signals") or {}
     timing_max = float(timing_cfg.get("max") or 30)
-    best, fresh, top = {}, False, None
+    best, fresh, top, counted, fresh_kinds = {}, False, None, set(), set()
     for sig in cand.get("signals") or []:
         if not isinstance(sig, dict):
             continue
@@ -993,6 +1047,9 @@ def score_candidate(cfg, cand, day, stage="full"):
         value = points * factor
         if value > best.get(kind, 0):
             best[kind] = value
+        counted.add(str(kind).lower())
+        if is_fresh:
+            fresh_kinds.add(str(kind).lower())
         fresh = fresh or is_fresh
         if top is None or value > top[0]:
             top = (value, sig)
@@ -1068,6 +1125,10 @@ def score_candidate(cfg, cand, day, stage="full"):
             hot_blockers.append(f"score_{num(score)}_of_{num(hot_min)}")
         if hot.get("requires_fresh_signal", True) and not fresh:
             hot_blockers.append("no_fresh_signal")
+        needed, together = hot_signal_types(cfg), hot_signal_count(cfg)
+        if needed and not counted & set(needed) and not (together and len(fresh_kinds) >= together):
+            hot_blockers.append("needs_signal:" + "/".join(needed)
+                                + (f"_or_{together}_fresh_signals" if together else ""))
         if hot.get("requires_reachable", True) and not reachable:
             hot_blockers.append("no_verified_contact")
         if cand.get("contact_unconfirmed"):
@@ -1285,6 +1346,18 @@ def cmd_validate(args):
         if maximum and hot_min > maximum:
             errors.append(f"scoring.tiers.hot.min_score ({num(hot_min)}) is above the maximum "
                           f"possible score ({num(maximum)}): nothing can be Hot")
+        known_signals = {str(k).lower() for k in ((scoring.get("timing") or {}).get("signals") or {})}
+        needed = hot_signal_types(cfg)
+        if needed and not set(needed) & known_signals:
+            errors.append(f"scoring.tiers.hot.requires_signal_types {needed} names no signal that "
+                          "scoring.timing.signals scores: nothing can be Hot")
+        elif set(needed) - known_signals:
+            warnings.append(f"scoring.tiers.hot.requires_signal_types lists signals that are not "
+                            f"scored: {sorted(set(needed) - known_signals)}")
+        raw_count = (tiers.get("hot") or {}).get("or_signal_count")
+        if raw_count not in (None, "", 0) and (not needed or hot_signal_count(cfg) < 2):
+            warnings.append("scoring.tiers.hot.or_signal_count does nothing here: it needs "
+                            "requires_signal_types to be filled, and a whole number of 2 or more")
         hot_roles = [str(r).lower() for r in ((tiers.get("hot") or {}).get("roles") or [])]
         deliverable = [str(r).lower() for r in ((cfg.get("dmu") or {}).get("deliverable_roles") or [])]
         unknown_roles = sorted(set(hot_roles + deliverable) - set(PERSON_ROLES))
@@ -1475,6 +1548,15 @@ def cmd_shortlist(args):
                              "until": (day + dt.timedelta(days=days)).isoformat()}
     save_json(ws_path(ws, "seen.json"), seen)
 
+    # People already found at a company and still in the backlog need no second people search.
+    found = {}
+    for lead in load_backlog(ws):
+        if account_key(lead) and lead.get("contact_name"):
+            found.setdefault(account_key(lead), []).append(lead["contact_name"])
+    for cand in good:
+        if account_key(cand) in found:
+            cand["people_in_backlog"] = found[account_key(cand)]
+
     good.sort(key=lambda c: -float(c["score"]))
     limit = args.limit if args.limit and args.limit > 0 else len(good)
     summary = {"input": len(raw), "to_enrich": len(good[:limit]),
@@ -1511,6 +1593,7 @@ def cmd_pipeline(args):
     quota = compute_quota(cfg, ledger, day)
     candidates = load_candidates(args.input)
     backlog_used = 0
+    since = {lead_id(b): b.get("waiting_since") for b in load_backlog(ws) if b.get("waiting_since")}
     if not args.no_backlog:
         fresh_ids = {lead_id(c) for c in candidates}
         backlog = [b for b in load_backlog(ws) if lead_id(b) not in fresh_ids]
@@ -1525,11 +1608,40 @@ def cmd_pipeline(args):
                             "reason": "disqualified: " + "; ".join(cand["flags"])})
     qualified, over = apply_account_cap(cfg, [c for c in scored if c["tier"] in DELIVERED_TIERS])
     dropped += over
-    for cand in scored:
-        cand.pop("_slots", None)
     hot = sorted([c for c in qualified if c["tier"] == "hot"], key=lambda c: -float(c["score"]))
     warm = sorted([c for c in qualified if c["tier"] == "warm"], key=lambda c: -float(c["score"]))
-    nurture = [c for c in scored if c["tier"] == "nurture"]
+    # Nurture only because nobody has looked for an email yet: keep them for the next run's lookups
+    # instead of shelving them for a month. A lookup that found nothing (email_status not_found) is
+    # a real answer, and so is waiting longer than the nurture window.
+    patience = int((cfg.get("dedupe") or {}).get("nurture_recheck_days") or 30)
+    nurture, waiting = [], []
+    for cand in scored:
+        cand.pop("waiting_since", None)
+        if cand["tier"] != "nurture":
+            continue
+        began = parse_date(since.get(cand["lead_id"])) or day
+        probe = {k: v for k, v in cand.items() if k not in ("score", "tier", "flags", "breakdown")}
+        probe.update(email="lookup.pending@" + (candidate_domain(cand) or "unknown.invalid"),
+                     email_status="verified")
+        if email_state(cand)[1] == "none" and not lookup_failed(cand) \
+                and (day - began).days <= patience \
+                and score_candidate(cfg, probe, day)["tier"] in DELIVERED_TIERS:
+            waiting.append(dict(cand, waiting_since=began.isoformat()))
+        else:
+            nurture.append(cand)
+    # Only as many wait per company as it still has places after today's qualified people.
+    limit = int((cfg.get("dedupe") or {}).get("max_contacts_per_account") or 2)
+    placed = {}
+    for cand in qualified:
+        placed[account_key(cand)] = placed.get(account_key(cand), 0) + 1
+    kept_waiting, _ = apply_account_cap(cfg, [
+        dict(c, tier="warm", _slots=max(0, c.get("_slots", limit) - placed.get(account_key(c), 0)))
+        for c in waiting])
+    keep_ids = {c["lead_id"] for c in kept_waiting}
+    nurture += [c for c in waiting if c["lead_id"] not in keep_ids]
+    waiting = [c for c in waiting if c["lead_id"] in keep_ids]
+    for cand in scored + waiting + nurture:
+        cand.pop("_slots", None)
 
     hot_target = quota["tiers"]["hot"]["target_today"]
     warm_target = quota["tiers"]["warm"]["target_today"]
@@ -1550,7 +1662,8 @@ def cmd_pipeline(args):
     summary = {
         "input": len(candidates), "from_backlog": backlog_used,
         "hot": len(hot), "warm_delivered": len(deliver) - len(hot),
-        "warm_held": len(held), "nurture": len(nurture), "dropped": len(dropped),
+        "warm_held": len(held), "waiting_for_lookup": len(waiting),
+        "nurture": len(nurture), "dropped": len(dropped),
         "drop_reasons": reasons,
         "hot_target": hot_target, "warm_target": warm_target,
         "hot_shortfall": max(0, hot_target - len(hot)),
@@ -1563,54 +1676,90 @@ def cmd_pipeline(args):
              "dropped": dropped,
              "next": "Write why_now, opener and handoff_note on each lead in the file, then run audit."}
     emit({"date": day.isoformat(), "backlog_merged": not args.no_backlog, "quota": quota,
-          "deliver": deliver, "held": held, "nurture": nurture, "dropped": dropped,
-          "summary": summary}, args.out, brief)
+          "deliver": deliver, "held": held, "waiting": waiting, "nurture": nurture,
+          "dropped": dropped, "summary": summary}, args.out, brief)
 
 
 def cmd_precheck(args):
     """Who is worth paying to reveal, before any credit is spent. Writes nothing."""
     cfg = load_config(args.workspace)
+    ws = args.workspace
     day = today_for(cfg, args.date)
+    quota = compute_quota(cfg, load_ledger(ws), day)
     warm_min = float(((cfg.get("scoring") or {}).get("tiers") or {}).get("warm", {}).get("min_score") or 50)
-    kept, dropped = dedupe(cfg, args.workspace, load_candidates(args.input), day)
+    people = load_candidates(args.input)
+    # Leads held from earlier runs are delivered first by pipeline, so they fill today's places too.
+    fresh_ids = {lead_id(c) for c in people}
+    backlog = [] if args.no_backlog else [b for b in load_backlog(ws) if lead_id(b) not in fresh_ids]
+    held_ids = {lead_id(b) for b in backlog}
+    kept, dropped = dedupe(cfg, ws, people + backlog, day)
+    dropped = [d for d in dropped if d.get("lead_id") not in held_ids]
     scored = [score_candidate(cfg, c, day) for c in kept]
     for cand in scored:
-        if cand["tier"] == "disqualified":
+        if cand["tier"] == "disqualified" and cand["lead_id"] not in held_ids:
             dropped.append({"lead_id": cand["lead_id"], "company": cand.get("company"),
                             "contact_name": cand.get("contact_name"),
                             "reason": "disqualified: " + "; ".join(cand["flags"])})
     alive = [c for c in scored if c["tier"] != "disqualified"]
 
     def if_found(cand, phone):
-        """The tier this person would get if a lookup returned a verified email (and a mobile)."""
-        probe = dict(cand, email="precheck.person@" + (candidate_domain(cand) or "unknown.invalid"),
-                     email_status="verified")
+        """This person as scored if a lookup returned a verified email (and a mobile)."""
+        probe = {k: v for k, v in cand.items() if k not in ("score", "tier", "flags", "breakdown")}
+        if email_state(cand)[1] != "verified":
+            probe.update(email="precheck.person@" + (candidate_domain(cand) or "unknown.invalid"),
+                         email_status="verified")
         if phone:
             probe.update(phone="+10000000000", phone_type="mobile")
-        return score_candidate(cfg, probe, day)["tier"]
+        return score_candidate(cfg, probe, day)
 
     for cand in alive:
-        cand["tier_if_email"] = if_found(cand, False)
-        cand["tier_if_phone_too"] = if_found(cand, True)
+        with_email = if_found(cand, False)
+        cand["tier_if_email"], cand["score_if_email"] = with_email["tier"], with_email["score"]
+        cand["tier_if_phone_too"] = if_found(cand, True)["tier"]
     possible = [dict(c, tier=c["tier_if_phone_too"]) for c in alive
                 if c["tier_if_phone_too"] in DELIVERED_TIERS]
     keep, over = apply_account_cap(cfg, possible)
+    over = [o for o in over if o.get("lead_id") not in held_ids]
     keep_ids = {c["lead_id"] for c in keep}
 
     def gain(c):
         if c["tier"] != "hot" and c["tier_if_email"] == "hot":
-            return 0, "could become Hot with a verified email"
+            return "could become Hot with a verified email"
         if c["tier"] == "nurture" and c["tier_if_email"] in DELIVERED_TIERS:
-            return 1, "would become Warm with an email"
+            return "would become Warm with an email"
         if c["tier"] != "hot" and c["tier_if_phone_too"] == "hot":
-            return 2, "could become Hot only with a direct phone as well"
+            return "could become Hot only with a direct phone as well"
         if c["tier"] == "nurture":
-            return 2, "would become Warm only with a direct phone as well"
-        return 3, "tier would not change: a lookup only adds a contact route"
+            return "would become Warm only with a direct phone as well"
+        return "tier would not change: a lookup only adds a contact route"
 
-    reveal = sorted([c for c in alive if c["lead_id"] in keep_ids],
-                    key=lambda c: (gain(c)[0], -float(c["best_possible"])))
-    weak = [c for c in alive if c["tier_if_phone_too"] not in DELIVERED_TIERS]
+    # The order pipeline would deliver in if every lookup worked: every Hot lead, then Warm leads
+    # by score up to today's target. Paying in that order puts credits on the people a rep gets today.
+    order = {"hot": 0, "warm": 1}
+    ranked = sorted([c for c in alive if c["lead_id"] in keep_ids],
+                    key=lambda c: (order.get(c["tier_if_email"], 2), -float(c["score_if_email"]),
+                                   -float(c["best_possible"])))
+    warm_places = None if args.ignore_quota else quota["tiers"]["warm"]["target_today"]
+    taken = from_backlog = 0
+    reveal = []
+    for c in ranked:
+        if c["tier_if_email"] == "hot":
+            needed = True
+        elif c["tier_if_email"] == "warm":
+            needed = warm_places is None or taken < warm_places
+            taken += 1 if needed else 0
+        else:
+            needed = False
+        c["needed_today"] = needed
+        if c["lead_id"] in held_ids:
+            from_backlog += 1 if needed else 0
+        state = email_state(c)[1]
+        if state == "verified" or (state != "none" and c["tier_if_email"] == c["tier"]
+                                   and c["tier_if_phone_too"] == c["tier"]):
+            continue  # already has an email and nothing more would change: a place, no cost
+        reveal.append(c)
+    weak = [c for c in alive if c["tier_if_phone_too"] not in DELIVERED_TIERS
+            and c["lead_id"] not in held_ids]
 
     def line(c, lookup=True):
         out = {"lead_id": c["lead_id"], "contact_name": c.get("contact_name"),
@@ -1618,18 +1767,36 @@ def cmd_precheck(args):
                "tier_now": c["tier"], "tier_if_email": c["tier_if_email"],
                "tier_if_phone_too": c["tier_if_phone_too"], "score_now": c["score"]}
         if lookup:
-            out["lookup"] = gain(c)[1]
+            out.update(score_if_email=c["score_if_email"], needed_today=c["needed_today"],
+                       lookup=gain(c))
+            if c["lead_id"] in held_ids:
+                out["held_from_earlier_run"] = True
         return out
 
+    needed_count = len([c for c in reveal if c["needed_today"]])
+    if needed_count:
+        advice = ("Pay from the top. Lines with needed_today fill today's places if the lookup works, "
+                  "so they come first, cap allowing. The rest are spares, in the order to use them: "
+                  "one for each needed lookup that finds nothing on a 'would become Warm' line, and a "
+                  "few more (about a third of today's target) to start tomorrow's backlog.")
+    elif reveal:
+        advice = ("Today's places are already filled by what was delivered today or held from earlier "
+                  "runs: pay for nobody, unless the user asked for an extra batch (then run precheck "
+                  "and pipeline with --ignore-quota).")
+    else:
+        advice = "Nobody here is worth a lookup."
     emit({"date": day.isoformat(),
+          "today": {"hot_target": quota["tiers"]["hot"]["target_today"],
+                    "warm_target": quota["tiers"]["warm"]["target_today"],
+                    "quota_ignored": bool(args.ignore_quota),
+                    "places_filled_from_backlog": from_backlog,
+                    "lookups_needed_today": needed_count},
           "reveal_in_this_order": [line(c) for c in reveal],
           "do_not_reveal": dropped + over + [
               dict(line(c, False), reason=f"cannot_reach_warm: best possible {c['best_possible']} "
                                           f"of {num(warm_min)}") for c in weak],
-          "note": "Nothing was written. Pay for people in reveal_in_this_order from the top: always "
-                  "for 'with a verified email' and 'would become Warm'; for 'only with a direct "
-                  "phone' when a phone finder is connected; for 'tier would not change' only while "
-                  "today's credit cap allows. Never for anyone in do_not_reveal."})
+          "note": "Nothing was written. " + advice + " A 'only with a direct phone' line changes tier "
+                  "only when a phone finder is connected. Never pay for anyone in do_not_reveal."})
 
 
 def cmd_simulate(args):
@@ -1644,48 +1811,82 @@ def cmd_simulate(args):
     full = {c.get("id"): True for c in criteria}
     musts = {c.get("id"): bool(c.get("must_have")) for c in criteria}
     nice = [c.get("id") for c in criteria if not c.get("must_have")]
-    strongest = max(signals, key=lambda k: float(signals[k].get("points") or 0)) if signals else None
+    needed = [t for t in hot_signal_types(cfg) if t in {str(k).lower() for k in signals}]
+    points = lambda k: float(signals[k].get("points") or 0)  # noqa: E731
+    pool = [k for k in signals if str(k).lower() in needed] or list(signals)
+    strongest = max(pool, key=points) if pool else None
 
-    def run(label, fit, signal, route):
+    def run(label, fit, kinds, route):
+        kinds = [kinds] if isinstance(kinds, str) else list(kinds or [])
         cand = {"company": "Simulated Co", "domain": "simulated.invalid", "contact_name": "Sim Person",
                 "dmu_role": roles[0], "fit": fit,
-                "signals": [{"type": signal, "date": day.isoformat(),
-                             "source_url": "tool:simulate"}] if signal else []}
+                "signals": [{"type": k, "date": day.isoformat(), "source_url": "tool:simulate"}
+                            for k in kinds]}
         if "email" in route:
             cand.update(email="sim.person@simulated.invalid", email_status="verified")
         if "LinkedIn" in route:
             cand["linkedin_url"] = "linkedin.com/in/sim-person"
+        if "phone" in route:
+            cand.update(phone="+10000000000", phone_type="mobile")
         out = score_candidate(cfg, cand, day)
-        return {"case": label, "signal": signal or "none", "contact": route, "score": out["score"],
-                "tier": out["tier"], "why_not_hot": [f.split(":", 1)[1] for f in out["flags"]
-                                                     if f.startswith("not_hot_because:")]}
+        return {"case": label, "signal": " + ".join(kinds) or "none", "contact": route,
+                "score": out["score"], "tier": out["tier"],
+                "why_not_hot": [f.split(":", 1)[1] for f in out["flags"]
+                                if f.startswith("not_hot_because:")]}
 
     email, link = "verified email + LinkedIn", "LinkedIn only"
-    cases = [run("ideal lead", full, strongest, email)]
-    cases += [run(f"full fit, only signal is {k}", full, k, "verified email only")
-              for k in signals if k != strongest]
-    cases += [run("full fit, no signal", full, None, email), run("full fit, no signal", full, None, link)]
-    cases += [run(f"full fit except {n}, no signal", dict(full, **{n: False}), None, link) for n in nice]
-    cases += [run("must-haves only", musts, None, link), run("must-haves only", musts, strongest, email)]
+    only_email, every = "verified email only", "verified email + direct phone + LinkedIn"
+    ideal = run("ideal lead", full, strongest, email)
+    alone = {k: run(f"full fit, only signal is {k}", full, k, only_email) for k in signals}
+    best = {k: run(f"full fit, only signal is {k}, every contact route", full, k, every)
+            for k in signals}
+    no_signal = [run("full fit, no signal", full, None, email), run("full fit, no signal", full, None, link)]
+    minus = [run(f"full fit except {n}, no signal", dict(full, **{n: False}), None, link) for n in nice]
+    bare = [run("must-haves only", musts, None, link), run("must-haves only", musts, strongest, email)]
+
     findings, expect = [], []
-    if cases[0]["tier"] != "hot":
-        findings.append("The ideal lead is not Hot: " + ", ".join(cases[0]["why_not_hot"]))
-    weak = [c["signal"] for c in cases[1:len(signals)] if c["tier"] != "hot"]
-    evergreen = [k for k in weak if not signals[k].get("window_days")]
-    weak = [k for k in weak if k not in evergreen]
-    if weak:
-        findings.append(f"These signals alone cannot make a full-fit lead with a verified email Hot: {weak}. "
-                        "Raise their points, or have the user accept that they need a second signal.")
+    if ideal["tier"] != "hot":
+        findings.append("The ideal lead is not Hot: " + ", ".join(ideal["why_not_hot"]))
+    evergreen = [k for k in signals if not signals[k].get("window_days")]
+    barred = [k for k in signals if needed and str(k).lower() not in needed]
+    timed = [k for k in signals if k not in evergreen and k not in barred]
+    enough = [k for k in timed if alone[k]["tier"] == "hot"]
+    with_phone = [k for k in timed if alone[k]["tier"] != "hot" and best[k]["tier"] == "hot"]
+    never = [k for k in timed if best[k]["tier"] != "hot"]
+    if enough:
+        expect.append(f"Each of these signals alone makes a full-fit lead with a verified email Hot: {enough}.")
+    if with_phone:
+        findings.append(f"These signals alone make a full-fit lead Hot only when a direct phone is found "
+                        f"as well; with a verified email alone the lead is Warm: {with_phone}. Decide which "
+                        "is meant: raise their points if one of them should be enough, or, if Hot should "
+                        "need a stronger signal, list the signals Hot needs in "
+                        "scoring.tiers.hot.requires_signal_types. Otherwise the user accepts it as it is.")
+    if never:
+        findings.append(f"These signals alone cannot make a full-fit lead Hot, whatever contact route is "
+                        f"found: {never}. Raise their points, or have the user accept that they need a "
+                        "second signal.")
+    together = hot_signal_count(cfg)
+    if barred:
+        rule = f"Hot needs one of {needed}" + (f", or {together} different fresh signals together"
+                                               if together else "")
+        expect.append(f"{rule} (scoring.tiers.hot.requires_signal_types). Alone, each of these adds "
+                      f"points and can make a lead Warm, never Hot: {barred}.")
     if evergreen:
         expect.append(f"An evergreen signal never makes a lead Hot by itself: {evergreen}.")
-    if cases[len(signals) + 1]["tier"] != "warm":
+    short = [k for k in signals if k not in evergreen and alone[k]["tier"] != "hot"]
+    pair = next(((a, b) for i, a in enumerate(short) for b in short[i + 1:]
+                 if run("pair", full, [a, b], only_email)["tier"] == "hot"), None)
+    if pair:
+        expect.append(f"Two signals that are not enough alone add up to Hot together, for example "
+                      f"{pair[0]} with {pair[1]}, with a verified email.")
+    if no_signal[1]["tier"] != "warm":
         findings.append("A full-fit company reached only through LinkedIn is not Warm: lower the Warm "
                         "threshold or raise reach.points.linkedin.")
-    lost = [n for n, c in zip(nice, cases[len(signals) + 2:]) if c["tier"] != "warm"]
+    lost = [n for n, c in zip(nice, minus) if c["tier"] != "warm"]
     if lost:
         expect.append(f"A company missing one of {lost}, with no signal and only a LinkedIn profile, is "
                       "Nurture until an email is found or a signal appears.")
-    if cases[-1]["tier"] == "hot":
+    if bare[1]["tier"] == "hot":
         expect.append(f"A company that meets only the must-haves is Hot when it shows '{strongest}' and "
                       "has a verified email.")
     else:
@@ -1695,6 +1896,8 @@ def cmd_simulate(args):
     if soft_rules:
         expect.append(f"A company under a soft exclusion {soft_rules} is delivered as Warm at most, "
                       "never Hot, with the rule shown to the rep.")
+    cases = [ideal] + [alone[k] for k in signals if k != strongest] + [best[k] for k in signals] + \
+        no_signal + minus + bare
     emit({"cases": cases, "findings": findings, "expect": expect,
           "note": "Nothing was written. `findings` contradict what most people mean by Hot and Warm: "
                   "fix each one, or show it to the user and record that they accept it, before asking "
@@ -1833,7 +2036,15 @@ def _commit(args):
     if not isinstance(data, dict):
         raise SdrError("commit expects the JSON object written by `pipeline`")
     crm = has_crm(cfg)
-    known = {r.get("lead_id") for r in load_ledger(ws)}
+    recheck = int((cfg.get("dedupe") or {}).get("nurture_recheck_days") or 30)
+    known, shelved = set(), set()  # delivered before; recorded as nurture inside the recheck window
+    for row in load_ledger(ws):
+        if row.get("tier") in DELIVERED_TIERS:
+            known.add(row.get("lead_id"))
+        else:
+            row_day = parse_date(row.get("date"))
+            if row_day and (day - row_day).days <= recheck:
+                shelved.add(row.get("lead_id"))
     rows, sheet, retry, skipped, amended = [], [], [], 0, {}
     for lead in data.get("deliver") or []:
         lid = lead.get("lead_id") or lead_id(lead)
@@ -1856,9 +2067,9 @@ def _commit(args):
     nurture_rows = []
     for lead in data.get("nurture") or []:
         lid = lead.get("lead_id") or lead_id(lead)
-        if lid not in known:
+        if lid not in known and lid not in shelved:
             nurture_rows.append(ledger_row(lead, day, tier="nurture"))
-            known.add(lid)
+            shelved.add(lid)
     append_csv(ws_path(ws, "ledger.csv"), LEDGER_FIELDS, rows + nurture_rows)
     if not crm and sheet:
         append_csv(ws_path(ws, "lead-sheet.csv"), SHEET_FIELDS, sheet)
@@ -1870,7 +2081,7 @@ def _commit(args):
 
     carried = [] if data.get("backlog_merged", True) else load_backlog(ws)
     backlog, queued = [], set()
-    for lead in (data.get("held") or []) + retry + carried:
+    for lead in (data.get("held") or []) + retry + (data.get("waiting") or []) + carried:
         lid = lead.get("lead_id") or lead_id(lead)
         if lid not in known and lid not in queued:
             backlog.append(lead)
@@ -1886,7 +2097,8 @@ def _commit(args):
     summary = data.get("summary") or {}
     log["scored"] = max(int(log.get("scored") or 0), int(summary.get("input") or 0))
     log["nurture"] = max(int(log.get("nurture") or 0), len(data.get("nurture") or []))
-    log["held"] = len(backlog)
+    log["held"] = len([b for b in backlog if not is_waiting(b)])
+    log["waiting"] = len([b for b in backlog if is_waiting(b)])
     log["crm_failures"] = len(retry)
     stage = log.setdefault("pipeline_dropped", {})
     for item in data.get("dropped") or []:
@@ -1910,7 +2122,8 @@ def _commit(args):
     emit({"date": day.isoformat(), "committed": len(rows),
           "nurture_recorded": len(nurture_rows), "already_in_ledger": skipped,
           "wording_updated": bool(reworded),
-          "held_for_next_run": len(backlog), "crm_failures_to_retry": len(retry),
+          "held_for_next_run": log["held"], "waiting_for_lookup": log["waiting"],
+          "crm_failures_to_retry": len(retry),
           "lead_sheet": None if crm else "lead-sheet.csv"})
 
 
@@ -1957,10 +2170,17 @@ def cmd_report(args):
         if log.get("scored"):
             lines.append(f"- {t['scored']}: {log['scored']}")
         lines.append(f"- {t['today']}: {len(today)}")
-        if log.get("nurture"):
-            lines.append(f"- {t['nurture']}: {log['nurture']}")
+        # counted from the ledger: someone recorded as nurture this morning and delivered in a
+        # later run today is a delivery, not a nurture
+        delivered_ids = {r.get("lead_id") for r in today}
+        shelved = {r.get("lead_id") for r in ledger if r.get("date") == day.isoformat()
+                   and r.get("tier") == "nurture"} - delivered_ids
+        if shelved:
+            lines.append(f"- {t['nurture']}: {len(shelved)}")
         if log.get("held"):
             lines.append(f"- {t['held']}: {log['held']}")
+        if log.get("waiting"):
+            lines.append(f"- {t['waiting']}: {log['waiting']}")
         if drops:
             ranked = sorted(drops.items(), key=lambda kv: (-kv[1], kv[0]))
             lines.append(f"- {t['dropped']}: " + ", ".join(f"{k} {v}" for k, v in ranked))
@@ -2043,8 +2263,11 @@ def cmd_report(args):
             lines.append("")
 
     backlog = load_backlog(ws)
-    if backlog:
-        lines += [f"## {t['held']}", "", f"{len(backlog)} {t['queued']}", ""]
+    held = [b for b in backlog if not is_waiting(b)]
+    if held:
+        lines += [f"## {t['held']}", "", f"{len(held)} {t['queued']}", ""]
+    if len(backlog) > len(held):
+        lines += [f"## {t['waiting']}", "", f"{len(backlog) - len(held)} {t['waiting_text']}", ""]
     text = "\n".join(lines).rstrip() + "\n"
     os.makedirs(ws_path(ws, "reports"), exist_ok=True)
     path = ws_path(ws, "reports", f"{day.isoformat()}.md")
@@ -2155,6 +2378,8 @@ def build_parser():
     cmd = add("precheck", cmd_precheck, "who is worth paying to reveal; writes nothing")
     cmd.add_argument("--in", dest="input", required=True)
     cmd.add_argument("--date")
+    cmd.add_argument("--no-backlog", action="store_true", help="do not count held leads from earlier runs")
+    cmd.add_argument("--ignore-quota", action="store_true", help="an extra batch: everyone who can be delivered is needed")
     cmd = add("simulate", cmd_simulate, "score archetype leads to check thresholds; writes nothing")
     cmd.add_argument("--date")
     cmd = add("audit", cmd_audit, "check leads for missing evidence before delivery")

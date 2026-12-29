@@ -62,6 +62,8 @@
       "hot": {
         "min_score": 75,
         "requires_fresh_signal": true,
+        "requires_signal_types": [],
+        "or_signal_count": 0,
         "requires_reachable": true,
         "accept_catch_all": false,
         "roles": ["economic_buyer", "decision_maker", "champion"]

@@ -251,11 +251,12 @@ full procedure and the failure handling. The shape is:
    Warm, and ranks the rest so credits go to the best.
 5. **Find people**: the deliverable DMU roles from `icp.md` at each
    shortlisted company. Run `precheck` on the names before paying for anyone:
-   it says who is worth a credit, in which order, and who must not be
-   revealed.
+   it lists them in the order they would be delivered, marks the lookups
+   today's targets need, and says who must not be revealed.
 6. **Enrich and verify** contact details through the tool waterfall.
 7. **Score and tier** with `pipeline`: Hot, Warm, Nurture or dropped, with an
-   owner and a task date on every delivered lead.
+   owner and a task date on every delivered lead. People who would qualify
+   with an email and were not looked up wait for the next run.
 8. **Write the handoff** on each delivered lead: `why_now` (the event, its
    date and why it matters for the offer), `opener`, and `handoff_note`
    saying who the person is in the deal.
@@ -297,9 +298,11 @@ python scripts/sdr.py stats     -w <workspace> --days 30
 - Every command except `init` and `validate` takes `--date YYYY-MM-DD` to run
   for a day other than today (today is computed in `locale.timezone`). When a
   scheduled prompt names a date, pass it to all of them.
-- `pipeline --ignore-quota` delivers everything that qualifies whatever
-  today's target is, and `pipeline --no-backlog` leaves held leads out; both
-  are for trying things in setup.
+- `--ignore-quota` (on `precheck` and `pipeline`) treats everyone who
+  qualifies as due whatever today's target is: use it for the pilot and for
+  an extra batch the user asks for after the day's target is met.
+  `--no-backlog` (same two commands) leaves held and waiting leads out, for
+  trying things in setup.
 - `validate`, `quota`, `simulate`, `precheck`, `audit` and `stats` only read.
   `shortlist` writes `seen.json` and `runs.json`; `pipeline` writes
   `backlog.json`; `commit` writes the ledger and the lead sheet. `shortlist`
@@ -775,6 +778,14 @@ The model has to be mirrored into scoring, with matching ids:
 - The title keywords on the "Title keywords to exclude" line of `icp.md` and
   the list in `dmu.exclude_title_keywords` must be the same words; `validate`
   compares them.
+- When the user's definition of Hot names a kind of evidence ("only when
+  they are hiring for it", "funding alone is not enough"), put those signal
+  types in `scoring.tiers.hot.requires_signal_types` (with
+  `or_signal_count: 2` when the user adds "or two triggers together") and
+  say so in the Hot definition in `icp.md`. Do not try to get the same effect from points
+  alone: a verified email, a direct phone and LinkedIn add 20 points
+  between them, so a weak signal still reaches Hot on a well-documented
+  contact. `simulate` shows this case as a finding when the list is empty.
 - `validate` warns when an id scored in `config.json` is not explained in
   `icp.md`. Keep the two in step.
 - Then set `"_template": false` and run `validate`.
@@ -1670,15 +1681,34 @@ to `people.json` and run:
 python scripts/sdr.py precheck -w <workspace> --in people.json
 ```
 
-It writes nothing. `reveal_in_this_order` is who is worth a lookup, each with
-a `lookup` line saying what it could change and which field it depends on:
+It writes nothing. `reveal_in_this_order` is who is worth a lookup, in the
+order `pipeline` would deliver them if every lookup worked: people who could
+be Hot, then by the score an email would give them. So credits go first to
+the people a rep receives today, not to whoever happens to be listed first.
+`today` gives the targets, how many places are already filled by leads held
+from earlier runs, and how many lookups today's targets need. Each line has:
 
-| `lookup` | Pay? |
+- `needed_today`: `true` for the lookups that fill today's places. Pay for
+  these first, in order, cap allowing. `false` lines are spares, in the order
+  to use them: one for each needed lookup that finds nothing on a
+  `would become Warm` line, then a few more (about a third of today's
+  target) so tomorrow starts with a backlog.
+- `score_if_email`: the score a verified email would give.
+- `held_from_earlier_run`: the person is waiting in the backlog from an
+  earlier day; no need to search for them again.
+- `lookup`: what a lookup could change, and on which field it depends:
+
+| `lookup` | What it means |
 |---|---|
-| `could become Hot with a verified email` | Always. |
-| `would become Warm with an email` | Always: without it the person is not delivered at all. |
-| `could become Hot only with a direct phone as well` | When a phone finder is connected and the cap allows. An email alone will not change the tier. |
-| `tier would not change` | Only while today's credit cap allows. It adds a route for the rep, nothing more. |
+| `could become Hot with a verified email` | The most valuable credit of the day. |
+| `would become Warm with an email` | Without an email the person is not delivered at all. |
+| `could become Hot only with a direct phone as well` | An email alone will not change the tier. Pay for the phone only when a phone finder is connected and the cap allows. |
+| `tier would not change` | The person is delivered either way; the lookup gives the rep an email instead of only a LinkedIn profile. |
+
+When nothing is `needed_today`, today's places are already filled: pay for
+nobody. If the user asks for more leads than the target ("get me those eight
+as well"), run `precheck` and `pipeline` with `--ignore-quota` for that
+batch, inside the cap they approve for it.
 
 `do_not_reveal` is everyone else, with the reason: already delivered, on the
 exclusion list, a probable match for a do-not-contact address
@@ -1698,7 +1728,15 @@ Run the waterfall from `tool-stack.md` on the people left. For each, record:
 - `email` and `email_status`. Write what the verifier said; the script reads
   `valid`, `deliverable` and `verified` as verified, `accept_all`,
   `catch-all` and `risky` as accept-all, `invalid` and `not_found` as no
-  email, and anything else as unverified.
+  email, and anything else as unverified. Two details matter: when a finder
+  reports both "valid" and "accept all" for the same address, write
+  `accept_all` (the server accepts every address, so the check proves
+  nothing); and when a finder was tried and found nothing, leave `email`
+  empty and write `"email_status": "not_found"`. An empty status means
+  nobody looked yet, and the two are treated differently in step 7.
+- If the finder returns an address on a different domain from the company's
+  (the company mails from another domain), keep it, and say so in the note:
+  `audit` warns about it so the rep checks before sending.
 - `phone`, with `phone_type` when the source says what the number is:
   `mobile` or `direct` for the person's own line, `switchboard` for a main
   company line. If the source does not say, leave `phone_type` out and say
@@ -1709,10 +1747,10 @@ Run the waterfall from `tool-stack.md` on the people left. For each, record:
   record. A lookup that returned nothing is not a source; mention it in the
   handoff note ("email not found by <tool>") so nobody pays for it twice.
 
-Reveal in the order `precheck` gave, following the table in step 5. Stop when
-the people with a verified route number about a third more than today's
-targets, or when the list runs out. You do not need to re-score after each
-reveal.
+Reveal in the order `precheck` gave: the `needed_today` lines first, then
+spares as step 5 describes. Stop when today's places are filled by people
+with a contact route plus about a third more, when the cap is reached, or
+when the list runs out. You do not need to re-score after each reveal.
 
 ### 7. Score, tier and assign
 
@@ -1730,8 +1768,16 @@ lists:
   `owner`, `task_due` and `flags`. All Hot leads are delivered even above
   target, because a hot lead does not keep.
 - `held`: Warm leads above today's target, saved for tomorrow.
-- `nurture`: fit but not ready; recorded so they are not re-researched for a
-  month.
+- `waiting`: people who would be Warm or Hot with an email and whom nobody
+  has looked up yet (the cap or the target was reached first). `commit`
+  keeps them in the backlog, `precheck` offers them first on the next run,
+  and `shortlist` marks their company with `people_in_backlog` so you do not
+  search for people there again. They wait at most
+  `dedupe.nurture_recheck_days`.
+- `nurture`: fit but not ready, including people whose lookup found nothing
+  (`not_found`); recorded so they are not re-researched for a month. A
+  nurture person is looked at again earlier when you bring a newer sourced
+  signal or a newly found email or phone.
 - `dropped`: with the reason for each.
 
 Read the flags. Each `not_hot_because:` flag names one thing that kept a lead
@@ -2238,6 +2284,15 @@ Checked in this order:
 2. **Hot** if all of these hold:
    - score at least `tiers.hot.min_score` (default 75)
    - at least one fresh dated signal with a source
+   - when `tiers.hot.requires_signal_types` lists signal types, at least one
+     counted signal of a listed type. Use it when the user's rule is "Hot
+     only on intent" or "a funding round alone is not Hot": weights cannot
+     express that reliably, because a strong contact route adds up to 20
+     points. Empty (the default) means any fresh signal will do. For "that
+     signal, or two others together", also set `tiers.hot.or_signal_count`
+     to 2: that many different fresh signal types then stand in for a listed
+     one. The flag on a lead it holds back is
+     `not_hot_because:needs_signal:<types>`.
    - reachable: a verified email, or a phone number labelled `direct` or
      `mobile` (an accept-all email counts only if `accept_catch_all` is true)
    - `dmu_role` is in `tiers.hot.roles`
@@ -2251,26 +2306,35 @@ Checked in this order:
 A Warm lead carries one `not_hot_because:` flag for each thing that kept it
 out of Hot: `score_73_of_75`, `no_fresh_signal`, `no_verified_contact`,
 `not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`,
-`soft_exclusion`. Those flags are the fastest way to see what to fix, and
+`soft_exclusion`, `needs_signal:<types>`. Those flags are the fastest way to see what to fix, and
 near misses on score are worth a line in the report.
 
 **Check the thresholds against the weights.** After setting weights in setup,
 run `python scripts/sdr.py simulate -w <workspace>`. It scores made-up leads
 with the real config and writes nothing: the ideal lead, a full-fit company
-with each signal on its own and only a verified email, full fit with no
-signal, full fit minus each nice-to-have reached only through LinkedIn, and
-a company with nothing but the must-haves. The output has two lists:
+with each signal on its own, once with only a verified email and once with
+every contact route (verified email, direct phone and LinkedIn), pairs of
+signals, full fit with no signal, full fit minus each nice-to-have reached
+only through LinkedIn, and a company with nothing but the must-haves. The
+output has two lists:
 
 - `findings`: results that contradict what most people mean by Hot and Warm
-  (the ideal lead is not Hot, a fresh signal too weak to make an otherwise
-  ideal lead Hot, a full-fit company with a LinkedIn profile that is not
-  Warm). Fix each by changing weights or thresholds. Keep one only if the
-  user accepts it in plain words, and record that in the `icp.md` change
-  log. The template's own weights produce no findings.
-- `expect`: how the model behaves, with nothing to fix (an evergreen signal
-  never makes a lead Hot alone; a company missing a nice-to-have, with no
-  signal and only LinkedIn, waits in Nurture; whether a must-haves-only
-  company can be Hot; what a soft exclusion does). Read these to the user in
+  (the ideal lead is not Hot; a signal that makes a lead Hot only when a
+  direct phone happens to be found as well, so the tier depends on the
+  contact route and not on the signal; a fresh signal too weak to make an
+  otherwise ideal lead Hot whatever is found; a full-fit company with a
+  LinkedIn profile that is not Warm). Fix each by changing weights or
+  thresholds, or, when the user means "Hot needs this kind of signal", by
+  naming those signals in `tiers.hot.requires_signal_types`. Keep one only
+  if the user accepts it in plain words, and record that in the `icp.md`
+  change log. The template's own weights produce no findings.
+- `expect`: how the model behaves, with nothing to fix (which signals make a
+  lead Hot on their own; which never do because of
+  `requires_signal_types`; that two weaker signals add up to Hot together;
+  an evergreen signal never makes a lead Hot alone; a company missing a
+  nice-to-have, with no signal and only LinkedIn, waits in Nurture; whether
+  a must-haves-only company can be Hot; what a soft exclusion does). Read
+  these to the user in
   plain words as part of the approval ("a company that matches everything
   but has no visible pain will not be delivered until we find an email").
 
@@ -2295,7 +2359,10 @@ A candidate is dropped, with the reason, if:
   (`excluded_dnc_probable`)
 - the same person was already delivered: same LinkedIn URL, same email, or
   same name at the same company (`already_delivered`)
-- it scored Nurture within `dedupe.nurture_recheck_days` (`recently_evaluated`)
+- it scored Nurture within `dedupe.nurture_recheck_days`
+  (`recently_evaluated`), unless something new is known about the person: a
+  sourced signal newer than that day, or an email or phone the ledger row
+  did not have
 - it appears twice in today's batch (`duplicate_in_batch`)
 - the company already has `dedupe.max_contacts_per_account` delivered
   contacts within `dedupe.account_cooldown_days`, or more people qualified
@@ -2334,7 +2401,11 @@ target         = the smaller of the two; 0 on non-working days
 The cap stops a bad week turning into one huge, low-quality catch-up run.
 In the month of `goals.start_date`, the monthly goal is prorated to the
 working days from that date, so a run that starts on the 20th is not told it
-is three weeks behind.
+is three weeks behind. When `goals.start_date` is empty, the start is the
+first day anything was recorded in the ledger, or today for a workspace that
+has never run, so a pilot late in the month is measured the same way. Set
+`goals.start_date` when the schedule starts (setup step 7) if that should be
+a different day.
 `candidates_to_source` is the total target times `sourcing_multiplier`
 (default 3), because roughly two in three candidates fall out along the way.
 
@@ -2801,6 +2872,8 @@ report; add the ones that worked here at the weekly review.
       "hot": {
         "min_score": 75,
         "requires_fresh_signal": true,
+        "requires_signal_types": [],
+        "or_signal_count": 0,
         "requires_reachable": true,
         "accept_catch_all": false,
         "roles": ["economic_buyer", "decision_maker", "champion"]

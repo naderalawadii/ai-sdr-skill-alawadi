@@ -54,6 +54,7 @@ class Base(unittest.TestCase):
         self.cfg["crm"]["system"] = "hubspot"
         self.cfg["tools"]["company_search"] = ["web search"]
         self.cfg["setup"]["steps"] = {k: True for k in sdr.SETUP_STEPS}
+        self.cfg["goals"]["start_date"] = "2026-01-01"  # an established workspace, not a first month
         self.cfg["team"] = [
             {"name": "Omar", "email": "omar@test.co", "weight": 1, "active": True,
              "segments": {"countries": [], "industries": [], "tiers": []}},
@@ -178,8 +179,20 @@ class Dedupe(Base):
 
     def test_nurture_is_rechecked_after_window(self):
         lid = sdr.lead_id(candidate())
-        self.ledger([{"date": "2026-03-01", "lead_id": lid, "tier": "nurture"}])
+        row = {"date": "2026-03-01", "lead_id": lid, "tier": "nurture",
+               "email": "sara@acme-logistics.com"}
+        self.ledger([row])
         self.assertEqual(self.reasons([candidate()])[1], ["recently_evaluated"])
+        # something new is known about the person: a newer sourced signal, or a contact route
+        newer = candidate(signals=[{"type": "expansion", "date": "2026-03-08",
+                                    "source_url": "https://news.test/a"}])
+        self.assertEqual(self.reasons([newer])[1], [])
+        self.ledger([dict(row, email="", email_status="not_found")])   # a finder found nothing
+        self.assertEqual(self.reasons([candidate()])[1], [])
+        self.assertEqual(self.reasons([candidate(email="", email_status="")])[1], ["recently_evaluated"])
+        # a row from before anyone looked the person up holds nobody back
+        self.ledger([dict(row, email="")])
+        self.assertEqual(self.reasons([candidate(email="", email_status="")])[1], [])
         self.ledger([{"date": "2026-01-01", "lead_id": lid, "tier": "nurture"}])
         self.assertEqual(len(self.reasons([candidate()])[0]), 1)
 
@@ -639,7 +652,9 @@ class FieldLessons(Base):
         self.assertEqual(got["Email Is Enough"], "could become Hot with a verified email")
         self.assertEqual(got["No Route"], "would become Warm with an email")
         self.assertIn("only with a direct phone", got["Needs Phone"])
-        self.assertEqual([p["contact_name"] for p in out["reveal_in_this_order"]][-1], "Needs Phone")
+        # the order is the order of delivery: who could be Hot, then by the score an email would give
+        self.assertEqual([p["contact_name"] for p in out["reveal_in_this_order"]],
+                         ["Email Is Enough", "Needs Phone", "No Route"])
         self.assertTrue(all("lookup" not in d for d in out["do_not_reveal"]))
 
     def test_id_does_not_change_when_contact_details_are_added(self):
@@ -838,8 +853,185 @@ class FieldLessons(Base):
         self.cfg["scoring"]["timing"]["signals"]["weak_one"] = {"points": 5, "window_days": 30}
         self.save_cfg()
         out = json.loads(run("simulate", "-w", self.ws, "--date", "2026-03-10")[1])
+        self.assertTrue(any("only when a direct phone" in f and "weak_one" in f for f in out["findings"]))
+        self.cfg["scoring"]["timing"]["signals"]["weak_one"]["points"] = 2
+        self.save_cfg()
+        out = json.loads(run("simulate", "-w", self.ws, "--date", "2026-03-10")[1])
         self.assertTrue(any("alone cannot make" in f and "weak_one" in f for f in out["findings"]))
         self.assertEqual(sorted(os.listdir(self.ws)), before)
+
+    def test_simulate_tries_every_contact_route_and_signal_pairs(self):
+        # the pilot's model: one strong intent signal, weaker triggers
+        self.cfg["scoring"]["timing"]["signals"] = {
+            "hiring": {"points": 25, "window_days": 30}, "funding": {"points": 9, "window_days": 90},
+            "expansion": {"points": 9, "window_days": 90}}
+        self.save_cfg()
+        out = json.loads(run("simulate", "-w", self.ws, "--date", "2026-03-10")[1])
+        # 50 + 9 + 12 is Warm, but 50 + 9 + 20 is Hot: the user must hear that before approving
+        hidden = [f for f in out["findings"] if "only when a direct phone" in f]
+        self.assertTrue(hidden and "funding" in hidden[0] and "expansion" in hidden[0])
+        self.assertTrue(any("alone makes" in e and "hiring" in e for e in out["expect"]))
+        self.assertTrue(any("add up to Hot together" in e for e in out["expect"]))
+        self.cfg["scoring"]["tiers"]["hot"]["requires_signal_types"] = ["hiring"]
+        self.save_cfg()
+        out = json.loads(run("simulate", "-w", self.ws, "--date", "2026-03-10")[1])
+        self.assertEqual(out["findings"], [])
+        self.assertTrue(any("never Hot" in e and "funding" in e for e in out["expect"]))
+        self.assertFalse(any("add up to Hot" in e for e in out["expect"]))
+        # "an intent signal, or two triggers together"
+        self.cfg["scoring"]["tiers"]["hot"]["or_signal_count"] = 2
+        self.save_cfg()
+        out = json.loads(run("simulate", "-w", self.ws, "--date", "2026-03-10")[1])
+        self.assertEqual(out["findings"], [])
+        self.assertTrue(any("or 2 different fresh signals together" in e for e in out["expect"]))
+        self.assertTrue(any("add up to Hot together" in e for e in out["expect"]))
+
+    def test_hot_can_require_a_named_signal(self):
+        both_routes = dict(phone="+966500000001", phone_type="mobile")
+        trigger_only = candidate(**both_routes)  # funding, verified email, direct phone, LinkedIn
+        self.assertEqual(sdr.score_candidate(self.cfg, trigger_only, DAY)["tier"], "hot")
+        self.cfg["scoring"]["tiers"]["hot"]["requires_signal_types"] = ["Inbound_Interest"]
+        out = sdr.score_candidate(self.cfg, trigger_only, DAY)
+        self.assertEqual(out["tier"], "warm")
+        self.assertIn("not_hot_because:needs_signal:inbound_interest", out["flags"])
+        intent = candidate(signals=[{"type": "inbound_interest", "date": "2026-03-09",
+                                     "source_url": "https://crm.test/form/1"}], **both_routes)
+        self.assertEqual(sdr.score_candidate(self.cfg, intent, DAY)["tier"], "hot")
+        unsourced = candidate(signals=[{"type": "inbound_interest", "date": "2026-03-09"}] +
+                              candidate()["signals"], **both_routes)
+        self.assertEqual(sdr.score_candidate(self.cfg, unsourced, DAY)["tier"], "warm")
+        # two different fresh triggers together can stand in for the named signal, if the rule says so
+        two = candidate(signals=candidate()["signals"] + [
+            {"type": "expansion", "date": "2026-03-05", "source_url": "https://news.test/b"}], **both_routes)
+        self.assertEqual(sdr.score_candidate(self.cfg, two, DAY)["tier"], "warm")
+        self.cfg["scoring"]["tiers"]["hot"]["or_signal_count"] = 2
+        self.assertEqual(sdr.score_candidate(self.cfg, two, DAY)["tier"], "hot")
+        one = sdr.score_candidate(self.cfg, trigger_only, DAY)
+        self.assertEqual(one["tier"], "warm")
+        self.assertIn("not_hot_because:needs_signal:inbound_interest_or_2_fresh_signals", one["flags"])
+        self.cfg["scoring"]["tiers"]["hot"]["requires_signal_types"] = ["no_such_signal"]
+        self.save_cfg()
+        code, text = run("validate", "-w", self.ws)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("nothing can be Hot" in e for e in json.loads(text)["errors"]))
+
+    def test_precheck_pays_first_for_the_people_a_rep_gets_today(self):
+        self.cfg["goals"]["monthly"] = {"hot": 0, "warm": 23}   # one Warm a day in March 2026
+        self.cfg["goals"]["max_daily_multiplier"] = 1.0
+        self.cfg["scoring"]["timing"]["signals"]["funding"]["points"] = 9
+        self.save_cfg()
+        bare = dict(email="", email_status="")
+        quiet = dict(signals=[], **bare)
+        people = [candidate(company="Quiet One", domain="q1.test", contact_name="Q One",
+                            linkedin_url="", **quiet),
+                  candidate(company="Quiet Two", domain="q2.test", contact_name="Q Two",
+                            linkedin_url="", **quiet),
+                  candidate(company="Raised", domain="raised.test", contact_name="Has Trigger",
+                            linkedin_url="linkedin.com/in/ht", **bare)]
+        path = self.write_json("people.json", people)
+        out = json.loads(run("precheck", "-w", self.ws, "--in", path, "--date", "2026-03-10")[1])
+        rows = out["reveal_in_this_order"]
+        # the company with a trigger is delivered first, so its lookup comes first and is the only one due
+        self.assertEqual([(r["contact_name"], r["needed_today"]) for r in rows],
+                         [("Has Trigger", True), ("Q One", False), ("Q Two", False)])
+        self.assertEqual(out["today"]["lookups_needed_today"], 1)
+        self.assertGreater(rows[0]["score_if_email"], rows[1]["score_if_email"])
+        # an extra batch the user asked for: everyone who can be delivered is needed
+        out = json.loads(run("precheck", "-w", self.ws, "--in", path, "--date", "2026-03-10",
+                             "--ignore-quota")[1])
+        self.assertTrue(all(r["needed_today"] for r in out["reveal_in_this_order"]))
+        # a lead held from an earlier run fills today's place: nothing is due
+        held = candidate(company="Held", domain="held.test", contact_name="Held Lead",
+                         linkedin_url="linkedin.com/in/held", phone="+20 2 0000 0000",
+                         contact_unconfirmed=True)  # Warm at most
+        self.write_json("backlog.json", [held])
+        out = json.loads(run("precheck", "-w", self.ws, "--in", path, "--date", "2026-03-10")[1])
+        self.assertEqual(out["today"]["places_filled_from_backlog"], 1)
+        self.assertEqual(out["today"]["lookups_needed_today"], 0)
+        self.assertNotIn("Held Lead", [r["contact_name"] for r in out["reveal_in_this_order"]])
+        self.assertIn("pay for nobody", out["note"])
+
+    def test_people_nobody_looked_up_wait_instead_of_being_shelved(self):
+        quiet = dict(signals=[], email="", email_status="", linkedin_url="")
+        unpaid = candidate(company="Unpaid", domain="unpaid.test", contact_name="Not Looked Up", **quiet)
+        tried = candidate(company="Tried", domain="tried.test", contact_name="Finder Found Nothing",
+                          **dict(quiet, email_status="not_found"))
+        result = self.pipeline([unpaid, tried])
+        self.assertEqual([w["contact_name"] for w in result["waiting"]], ["Not Looked Up"])
+        self.assertEqual([n["contact_name"] for n in result["nurture"]], ["Finder Found Nothing"])
+        out = json.loads(run("commit", "-w", self.ws, "--in", os.path.join(self.ws, "result.json"),
+                             "--date", "2026-03-10")[1])
+        self.assertEqual((out["waiting_for_lookup"], out["held_for_next_run"], out["nurture_recorded"]),
+                         (1, 0, 1))
+        self.assertEqual([r["contact_name"] for r in sdr.load_ledger(self.ws)], ["Finder Found Nothing"])
+        _, report = run("report", "-w", self.ws, "--date", "2026-03-10")
+        self.assertIn("Waiting for a contact lookup", report)
+        self.assertNotIn("qualified leads are queued", report)
+        # next day: the company is not researched from scratch, and precheck offers the person first
+        short = json.loads(run("shortlist", "-w", self.ws, "--date", "2026-03-11", "--in",
+                               self.write_json("raw.json", [company(company="Unpaid", domain="unpaid.test")]))[1])
+        self.assertEqual(short["dropped"], [])
+        pre = json.loads(run("precheck", "-w", self.ws, "--date", "2026-03-11", "--in",
+                             self.write_json("none.json", []))[1])
+        self.assertEqual([(p["contact_name"], p.get("held_from_earlier_run"))
+                          for p in pre["reveal_in_this_order"]], [("Not Looked Up", True)])
+        # the email is found: the person is delivered, and the wait ends
+        found = dict(unpaid, email="n.l@unpaid.test", email_status="valid")
+        result = self.pipeline([found], "2026-03-11")
+        self.assertEqual([d["contact_name"] for d in result["deliver"]], ["Not Looked Up"])
+        self.assertNotIn("waiting_since", result["deliver"][0])
+        # a colleague of someone who qualifies does not wait when the company has no place left
+        self.cfg["dedupe"]["max_contacts_per_account"] = 1
+        self.save_cfg()
+        boss = candidate(company="Two", domain="two.test", contact_name="Has Email", signals=[],
+                         email="h.e@two.test")
+        peer = candidate(company="Two", domain="two.test", contact_name="No Email Yet", **quiet)
+        result = self.pipeline([peer, boss], "2026-03-12", "--no-backlog")
+        self.assertEqual(([d["contact_name"] for d in result["deliver"]], result["waiting"],
+                          [n["contact_name"] for n in result["nurture"]]),
+                         (["Has Email"], [], ["No Email Yet"]))
+        self.assertTrue(all("_slots" not in x for k in ("deliver", "waiting", "nurture") for x in result[k]))
+        # nobody looks them up for longer than the nurture window: recorded as nurture after all
+        self.write_json("backlog.json", [dict(unpaid, waiting_since="2026-01-01")])
+        result = self.pipeline([], "2026-03-11")
+        self.assertEqual((len(result["waiting"]), len(result["nurture"])), (0, 1))
+
+    def test_a_nurture_lead_that_later_qualifies_is_delivered_and_recorded(self):
+        bare = candidate(signals=[], email="", email_status="not_found", linkedin_url="")
+        self.pipeline([bare], "2026-03-09")
+        run("commit", "-w", self.ws, "--in", os.path.join(self.ws, "result.json"), "--date", "2026-03-09")
+        self.assertEqual([r["tier"] for r in sdr.load_ledger(self.ws)], ["nurture"])
+        result = self.pipeline([dict(bare, email="sara@acme-logistics.com", email_status="valid")])
+        self.assertEqual([d["tier"] for d in result["deliver"]], ["warm"])
+        result["deliver"][0].update(crm_status="synced", why_now="x", opener="y", handoff_note="z")
+        path = self.write_json("result.json", result)
+        for _ in range(2):
+            out = json.loads(run("commit", "-w", self.ws, "--in", path, "--date", "2026-03-10")[1])
+        self.assertEqual([r["tier"] for r in sdr.load_ledger(self.ws)], ["nurture", "warm"])
+        self.assertEqual(sdr.compute_quota(self.cfg, sdr.load_ledger(self.ws), DAY)["tiers"]["warm"]
+                         ["delivered_today"], 1)
+        # still nurture a day later: no second nurture row inside the recheck window
+        again = candidate(company="Still", domain="still.test", contact_name="Still Nurture",
+                          signals=[], email="", email_status="not_found", linkedin_url="")
+        for date in ("2026-03-09", "2026-03-10"):
+            self.write_json("r.json", {"deliver": [], "held": [], "nurture": [dict(again, tier="nurture")]})
+            run("commit", "-w", self.ws, "--in", os.path.join(self.ws, "r.json"), "--date", date)
+        self.assertEqual([r["contact_name"] for r in sdr.load_ledger(self.ws)].count("Still Nurture"), 1)
+
+    def test_first_month_without_a_start_date_counts_from_the_first_run(self):
+        self.cfg["goals"]["monthly"] = {"hot": 23, "warm": 46}
+        self.cfg["goals"]["start_date"] = ""
+        first = sdr.compute_quota(self.cfg, [], dt.date(2026, 3, 29))        # nothing recorded yet
+        self.assertEqual(first["tiers"]["hot"]["monthly_goal"], 3)
+        self.assertEqual(first["tiers"]["hot"]["pace"], "on_track")
+        self.assertIn("today, the first run", first["note"])
+        rows = [{"date": "2026-03-29", "tier": "nurture", "lead_id": "n1"}]
+        later = sdr.compute_quota(self.cfg, rows, dt.date(2026, 3, 31))
+        self.assertEqual(later["tiers"]["hot"]["monthly_goal"], 3)
+        self.assertIn("the first recorded run", later["note"])
+        april = sdr.compute_quota(self.cfg, rows, dt.date(2026, 4, 1))
+        self.assertEqual(april["tiers"]["hot"]["monthly_goal"], 23)
+        self.assertNotIn("note", april)
 
     def test_every_hard_reason_is_reported(self):
         both = company(fit={"industry": True, "company_size": False, "geography": True},

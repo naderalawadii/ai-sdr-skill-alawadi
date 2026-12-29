@@ -207,15 +207,34 @@ to `people.json` and run:
 python scripts/sdr.py precheck -w <workspace> --in people.json
 ```
 
-It writes nothing. `reveal_in_this_order` is who is worth a lookup, each with
-a `lookup` line saying what it could change and which field it depends on:
+It writes nothing. `reveal_in_this_order` is who is worth a lookup, in the
+order `pipeline` would deliver them if every lookup worked: people who could
+be Hot, then by the score an email would give them. So credits go first to
+the people a rep receives today, not to whoever happens to be listed first.
+`today` gives the targets, how many places are already filled by leads held
+from earlier runs, and how many lookups today's targets need. Each line has:
 
-| `lookup` | Pay? |
+- `needed_today`: `true` for the lookups that fill today's places. Pay for
+  these first, in order, cap allowing. `false` lines are spares, in the order
+  to use them: one for each needed lookup that finds nothing on a
+  `would become Warm` line, then a few more (about a third of today's
+  target) so tomorrow starts with a backlog.
+- `score_if_email`: the score a verified email would give.
+- `held_from_earlier_run`: the person is waiting in the backlog from an
+  earlier day; no need to search for them again.
+- `lookup`: what a lookup could change, and on which field it depends:
+
+| `lookup` | What it means |
 |---|---|
-| `could become Hot with a verified email` | Always. |
-| `would become Warm with an email` | Always: without it the person is not delivered at all. |
-| `could become Hot only with a direct phone as well` | When a phone finder is connected and the cap allows. An email alone will not change the tier. |
-| `tier would not change` | Only while today's credit cap allows. It adds a route for the rep, nothing more. |
+| `could become Hot with a verified email` | The most valuable credit of the day. |
+| `would become Warm with an email` | Without an email the person is not delivered at all. |
+| `could become Hot only with a direct phone as well` | An email alone will not change the tier. Pay for the phone only when a phone finder is connected and the cap allows. |
+| `tier would not change` | The person is delivered either way; the lookup gives the rep an email instead of only a LinkedIn profile. |
+
+When nothing is `needed_today`, today's places are already filled: pay for
+nobody. If the user asks for more leads than the target ("get me those eight
+as well"), run `precheck` and `pipeline` with `--ignore-quota` for that
+batch, inside the cap they approve for it.
 
 `do_not_reveal` is everyone else, with the reason: already delivered, on the
 exclusion list, a probable match for a do-not-contact address
@@ -235,7 +254,15 @@ Run the waterfall from `tool-stack.md` on the people left. For each, record:
 - `email` and `email_status`. Write what the verifier said; the script reads
   `valid`, `deliverable` and `verified` as verified, `accept_all`,
   `catch-all` and `risky` as accept-all, `invalid` and `not_found` as no
-  email, and anything else as unverified.
+  email, and anything else as unverified. Two details matter: when a finder
+  reports both "valid" and "accept all" for the same address, write
+  `accept_all` (the server accepts every address, so the check proves
+  nothing); and when a finder was tried and found nothing, leave `email`
+  empty and write `"email_status": "not_found"`. An empty status means
+  nobody looked yet, and the two are treated differently in step 7.
+- If the finder returns an address on a different domain from the company's
+  (the company mails from another domain), keep it, and say so in the note:
+  `audit` warns about it so the rep checks before sending.
 - `phone`, with `phone_type` when the source says what the number is:
   `mobile` or `direct` for the person's own line, `switchboard` for a main
   company line. If the source does not say, leave `phone_type` out and say
@@ -246,10 +273,10 @@ Run the waterfall from `tool-stack.md` on the people left. For each, record:
   record. A lookup that returned nothing is not a source; mention it in the
   handoff note ("email not found by <tool>") so nobody pays for it twice.
 
-Reveal in the order `precheck` gave, following the table in step 5. Stop when
-the people with a verified route number about a third more than today's
-targets, or when the list runs out. You do not need to re-score after each
-reveal.
+Reveal in the order `precheck` gave: the `needed_today` lines first, then
+spares as step 5 describes. Stop when today's places are filled by people
+with a contact route plus about a third more, when the cap is reached, or
+when the list runs out. You do not need to re-score after each reveal.
 
 ### 7. Score, tier and assign
 
@@ -267,8 +294,16 @@ lists:
   `owner`, `task_due` and `flags`. All Hot leads are delivered even above
   target, because a hot lead does not keep.
 - `held`: Warm leads above today's target, saved for tomorrow.
-- `nurture`: fit but not ready; recorded so they are not re-researched for a
-  month.
+- `waiting`: people who would be Warm or Hot with an email and whom nobody
+  has looked up yet (the cap or the target was reached first). `commit`
+  keeps them in the backlog, `precheck` offers them first on the next run,
+  and `shortlist` marks their company with `people_in_backlog` so you do not
+  search for people there again. They wait at most
+  `dedupe.nurture_recheck_days`.
+- `nurture`: fit but not ready, including people whose lookup found nothing
+  (`not_found`); recorded so they are not re-researched for a month. A
+  nurture person is looked at again earlier when you bring a newer sourced
+  signal or a newly found email or phone.
 - `dropped`: with the reason for each.
 
 Read the flags. Each `not_hot_because:` flag names one thing that kept a lead
