@@ -43,7 +43,11 @@ commonest way this skill disappoints.
   a narrower set of connectors than an interactive one. Name the connectors
   the run needs when creating the task, and check after the first scheduled
   run that every tool in `config.json` `tools` was reachable.
-- **A way to reach the workspace.** See "The workspace" in `SKILL.md`.
+- **A way to reach the workspace.** See "The workspace" in `SKILL.md`. If
+  setup started in a working folder, move the workspace to
+  `storage.planned_location` first and put the new place in
+  `storage.workspace_location`: `validate` reports an error when a workspace
+  in a temporary folder is marked as scheduled.
 - **Somewhere to deliver the report** that the user will actually see.
 
 ## The scheduled prompt

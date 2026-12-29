@@ -101,6 +101,23 @@ Also at this company: <other DMU contacts delivered, if any>
 Score: <n> (fit <a> / timing <b> / reach <c>) | Found via: <sources>
 ```
 
+Use these labels, so every run and every rep sees the same ones:
+
+| English | Egyptian Arabic | Standard Arabic |
+|---|---|---|
+| Why this company | ليه الشركة دي | لماذا هذه الشركة |
+| Why now | ليه دلوقتي | لماذا الآن |
+| Who this is | مين الشخص ده | من هو |
+| Reach | طرق التواصل | طرق التواصل |
+| Suggested opener | Opener مقترح | افتتاحية مقترحة |
+| Also at this company | كمان في نفس الشركة | أيضاً في نفس الشركة |
+| Score / Found via | Score / المصدر | Score / المصدر |
+| Check before contacting | تنبيهات | تنبيهات |
+
+For another language, translate them once and keep the same wording in
+every run. The last label is for the warnings described below; leave the
+line out when there are none.
+
 A good opener refers to the specific event and connects it to a result the
 user has delivered for a similar client. It is a suggestion for a human to
 edit, not a message to send.

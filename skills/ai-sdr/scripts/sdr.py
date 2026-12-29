@@ -405,15 +405,47 @@ def email_state(cand):
     return email, "unverified"
 
 
+AR_PREFIXES = ("وال", "بال", "لل", "ال")
+EN_ENDINGS = ("", "s", "r", "rs", "er", "ers", "es")
+
+
+def title_words(text):
+    """Words of a title, folded so Arabic articles and feminine endings do not hide a match."""
+    out = []
+    for word in re.sub(r"[^\w]+", " ", fold_arabic(str(text or "").lower()), flags=re.UNICODE).split():
+        if re.search(r"[\u0600-\u06FF]", word):
+            for prefix in AR_PREFIXES:
+                if word.startswith(prefix) and len(word) - len(prefix) >= 3:
+                    word = word[len(prefix):]
+                    break
+            if len(word) > 3 and word[-1] in "ةه":
+                word = word[:-1]
+        out.append(word)
+    return out
+
+
+def phrase_in(words, phrase):
+    """True when the words of `phrase` appear in order, allowing plural and -er forms in English."""
+    need = title_words(phrase)
+    if not need:
+        return False
+    for i in range(len(words) - len(need) + 1):
+        if all(words[i + j] == n or (n.isascii() and words[i + j] in {n + e for e in EN_ENDINGS})
+               for j, n in enumerate(need)):
+            return True
+    return False
+
+
 def title_is_excluded(cfg, title):
     """The keyword, when the job title contains one the ICP says to skip."""
-    words = [str(k).strip().lower() for k in
-             ((cfg.get("dmu") or {}).get("exclude_title_keywords") or []) if str(k).strip()]
-    text = " " + re.sub(r"[^\w]+", " ", fold_arabic(str(title or "").lower()), flags=re.UNICODE) + " "
-    for word in words:
-        needle = " " + re.sub(r"[^\w]+", " ", fold_arabic(word), flags=re.UNICODE).strip() + " "
-        if needle.strip() and needle in text:
-            return word
+    dmu = cfg.get("dmu") or {}
+    words = title_words(title)
+    for keep in dmu.get("keep_title_phrases") or []:
+        if str(keep).strip() and phrase_in(words, keep):
+            return ""  # a senior seat whose title happens to contain an excluded word
+    for word in dmu.get("exclude_title_keywords") or []:
+        if str(word).strip() and phrase_in(words, word):
+            return str(word).strip().lower()
     return ""
 
 
@@ -912,7 +944,19 @@ def score_candidate(cfg, cand, day, stage="full"):
                          if answers.get(c.get("id")) is None)
     fit_if_confirmed = round(fit_max * (earned + unknown_weight) / total_weight, 1)
     unknown_ids = [c.get("id") for c in criteria if answers.get(c.get("id")) is None]
-    anti = [a for a in (cand.get("anti_icp") or []) if a]
+    rules = cfg.get("anti_icp") or {}
+    known_soft = {str(r).strip().lower() for r in (rules.get("soft") or [])}
+    known_hard = {str(r).strip().lower() for r in (rules.get("hard") or [])}
+    named = [str(a).strip() for a in (cand.get("anti_icp") or []) if str(a).strip()]
+    named_soft = [str(a).strip() for a in (cand.get("anti_icp_soft") or []) if str(a).strip()]
+    # config.json decides which rules are hard; a rule it does not list is treated as hard.
+    anti = [a for a in named if a.lower() not in known_soft] + \
+           [a for a in named_soft if a.lower() in known_hard]
+    soft = [a for a in named if a.lower() in known_soft] + \
+           [a for a in named_soft if a.lower() not in known_hard]
+    unlisted = [a for a in named + named_soft
+                if (known_soft or known_hard) and a.lower() not in known_soft | known_hard
+                and not a.lower().startswith("must_have:")]
 
     # Timing: evidence that now is a good moment. No source, no points.
     signal_cfg = timing_cfg.get("signals") or {}
@@ -1028,6 +1072,8 @@ def score_candidate(cfg, cand, day, stage="full"):
             hot_blockers.append("no_verified_contact")
         if cand.get("contact_unconfirmed"):
             hot_blockers.append("contact_unconfirmed")
+        if soft:
+            hot_blockers.append("soft_exclusion")
         if hot_roles and role not in hot_roles:
             hot_blockers.append("not_a_decision_role")
         if unknown_must:
@@ -1041,6 +1087,10 @@ def score_candidate(cfg, cand, day, stage="full"):
             tier = "nurture"
     if unknown_must:
         flags.append("unknown_must_have:" + ",".join(unknown_must))
+    if soft and tier != "disqualified":
+        flags.append("soft_exclusion:" + ",".join(soft))
+    if unlisted:
+        flags.append("anti_icp_rule_not_in_config:" + ",".join(unlisted))
 
     result = dict(cand)
     result.pop("account_notes", None)
@@ -1273,6 +1323,9 @@ def cmd_validate(args):
             warnings.append("storage.workspace_location looks like a temporary folder: a scheduled run "
                             "on a clean machine will not find the ledger. Move the workspace "
                             "somewhere that persists before scheduling")
+            if ((cfg.get("setup") or {}).get("steps") or {}).get("schedule"):
+                errors.append("setup.steps.schedule is true while the workspace is in a temporary "
+                              "folder: move it, update storage.workspace_location, then schedule")
         notify = cfg.get("notifications") or {}
         if "mail" in str(notify.get("channel") or "").lower() and not notify.get("recipients"):
             warnings.append("notifications.channel is email but notifications.recipients is empty")
@@ -1301,9 +1354,10 @@ def cmd_validate(args):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as fh:
                 texts[name] = fh.read()
-            if "TODO" in texts[name]:
+            body = "\n".join(ln for ln in texts[name].splitlines() if not ln.lstrip().startswith(">"))
+            if "TODO" in body:
                 warnings.append(f"{name} still contains TODO placeholders")
-            unanswered = len(re.findall(r"\bOPEN:", texts[name]))
+            unanswered = len(re.findall(r"\bOPEN:", body))
             if unanswered:
                 warnings.append(f"{name} has {unanswered} item(s) marked OPEN: (asked, not yet answered)")
     if cfg and "icp.md" in texts:
@@ -1313,6 +1367,15 @@ def cmd_validate(args):
         missing = [i for i in ids if i and str(i) not in texts["icp.md"]]
         if missing:
             warnings.append(f"ids scored in config.json but not explained in icp.md: {missing}")
+        rules = cfg.get("anti_icp") or {}
+        names = [str(r) for r in (rules.get("hard") or []) + (rules.get("soft") or []) if str(r).strip()]
+        unexplained = [r for r in names if r not in texts["icp.md"]]
+        if unexplained:
+            warnings.append(f"anti_icp rules in config.json that icp.md section 4 does not name: {unexplained}")
+        both = sorted(set(map(str.lower, map(str, rules.get("hard") or []))) &
+                      set(map(str.lower, map(str, rules.get("soft") or []))))
+        if both:
+            errors.append(f"anti_icp rules listed as both hard and soft: {both}")
         line = re.search(r"^Title keywords to exclude[^:\n]*:(.*)$", texts["icp.md"], re.M)
         if line and "TODO" not in line.group(1):
             in_icp = {w.strip(" .`\"'").lower() for w in re.split(r"[,،;]", line.group(1)) if w.strip(" .")}
@@ -1604,7 +1667,7 @@ def cmd_simulate(args):
     cases += [run("full fit, no signal", full, None, email), run("full fit, no signal", full, None, link)]
     cases += [run(f"full fit except {n}, no signal", dict(full, **{n: False}), None, link) for n in nice]
     cases += [run("must-haves only", musts, None, link), run("must-haves only", musts, strongest, email)]
-    findings = []
+    findings, expect = [], []
     if cases[0]["tier"] != "hot":
         findings.append("The ideal lead is not Hot: " + ", ".join(cases[0]["why_not_hot"]))
     weak = [c["signal"] for c in cases[1:len(signals)] if c["tier"] != "hot"]
@@ -1612,22 +1675,31 @@ def cmd_simulate(args):
     weak = [k for k in weak if k not in evergreen]
     if weak:
         findings.append(f"These signals alone cannot make a full-fit lead with a verified email Hot: {weak}. "
-                        "Raise their points if the Hot wording says any fresh trigger is enough, "
-                        "or accept that they need a second signal.")
+                        "Raise their points, or have the user accept that they need a second signal.")
     if evergreen:
-        findings.append(f"Evergreen signals never make a lead Hot by themselves, by design: {evergreen}.")
+        expect.append(f"An evergreen signal never makes a lead Hot by itself: {evergreen}.")
     if cases[len(signals) + 1]["tier"] != "warm":
-        findings.append("A full-fit company reached only through LinkedIn is not Warm.")
+        findings.append("A full-fit company reached only through LinkedIn is not Warm: lower the Warm "
+                        "threshold or raise reach.points.linkedin.")
     lost = [n for n, c in zip(nice, cases[len(signals) + 2:]) if c["tier"] != "warm"]
     if lost:
-        findings.append(f"Missing one of {lost} alone drops a LinkedIn-only lead below Warm. If that is "
-                        "not intended, lower those weights or the Warm threshold.")
+        expect.append(f"A company missing one of {lost}, with no signal and only a LinkedIn profile, is "
+                      "Nurture until an email is found or a signal appears.")
     if cases[-1]["tier"] == "hot":
-        findings.append("A company with only the must-haves can be Hot on one signal: check that "
-                        "this matches the Hot wording.")
-    emit({"cases": cases, "findings": findings or ["No surprises in these cases."],
-          "note": "Nothing was written. Show the user any finding that contradicts the Hot and "
-                  "Warm wording in icp.md section 7, and fix weights or thresholds before the pilot."})
+        expect.append(f"A company that meets only the must-haves is Hot when it shows '{strongest}' and "
+                      "has a verified email.")
+    else:
+        expect.append("A company that meets only the must-haves is never Hot on one signal: it needs "
+                      "nice-to-have criteria as well.")
+    soft_rules = [str(r) for r in ((cfg.get("anti_icp") or {}).get("soft") or []) if str(r).strip()]
+    if soft_rules:
+        expect.append(f"A company under a soft exclusion {soft_rules} is delivered as Warm at most, "
+                      "never Hot, with the rule shown to the rep.")
+    emit({"cases": cases, "findings": findings, "expect": expect,
+          "note": "Nothing was written. `findings` contradict what most people mean by Hot and Warm: "
+                  "fix each one, or show it to the user and record that they accept it, before asking "
+                  "for approval. `expect` is how the model behaves: read those lines to the user as "
+                  "part of the approval, no change needed."})
 
 
 def audit_lead(cfg, lead, day):

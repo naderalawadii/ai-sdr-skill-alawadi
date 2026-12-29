@@ -114,9 +114,12 @@ nothing can pick up where the last one stopped.
 Create it with `python scripts/sdr.py init --workspace <dir>` (templates are
 in `assets/templates/`). Before step 1, ask the user where it should live and
 offer the options below; every step writes to it. If they have not decided,
-start in a working folder, add the open item `schedule: choose a permanent
-workspace location`, and move the folder before scheduling. `validate` warns
-when the location looks temporary.
+or want to start here and move later, start in a working folder:
+`storage.workspace_location` is where the files are now,
+`storage.planned_location` is where they said it will go, and the open item
+`schedule: move the workspace to <place>` stays until it has moved.
+`validate` warns while the location looks temporary and refuses a workspace
+that is scheduled from one.
 
 **Where it lives matters more than anything else in setup**, because many
 agents start each scheduled run on a clean machine:
@@ -148,29 +151,34 @@ session (search, data tools, CRM, scheduler) and write the date in
 `tools.inventory_date`, so an empty tool list means "looked, found none".
 
 **When a flag goes true.** Each flag has one test, below. Set it as soon as
-the test is met. Anything else that is missing (an unanswered question, a
-count that needs a tool you do not have yet, a default nobody confirmed) is an
-open item: it never holds a flag. Write it in `setup.open_items` as
+the test is met. Where the test names something the user must say or see
+(the yes in step 3, the choice in step 4, the confirmation in step 6, the
+pilot in step 7), the flag waits for it: nobody has agreed until they have.
+Anything else that is missing (an unanswered question, a count that needs a
+tool you do not have yet, a default nobody confirmed) is an open item: it
+never holds a flag. Write it in `setup.open_items` as
 `"<flag>: <what is missing and who can close it>"`, in English, and carry on.
-`validate` prints the open items every time; go through them with the user
-before the pilot, and again in each report until they are closed. Never fill
-a gap with a guess to make a step look finished.
+A held flag does not stop the work: write what the user has already said for
+the later steps too, and leave each flag to its own test. `validate` prints
+the open items every time; go through them with the user before the pilot,
+and again in each report until they are closed. Never fill a gap with a
+guess to make a step look finished.
 
 | Step | Flag | True when |
 |---|---|---|
 | 1 | `brief` | `company-profile.md` states the offer, the markets and at least one proof point, with no `TODO` left. A question the user was asked and did not answer is written `OPEN: <question>`, not left blank or guessed |
 | 2 | `exclusions` | Every client the user gave is in `exclusions.csv`, and the user was asked for open deals, competitors, partners and do-not-contact entries ("none" is an answer) |
-| 3 | `targeting_approved` | The user said yes to the targeting as shown, `config.json` scoring mirrors `icp.md`, and the findings of `simulate` were fixed or accepted by the user. A market count or example companies that need a tool not connected yet are open items |
+| 3 | `targeting_approved` | `config.json` mirrors `icp.md`, `simulate` has no `findings` left that the user has not been shown, and the user said yes to the one-page summary, which includes what Hot and Warm mean and what `simulate` says the scoring will do. A market count or example companies that need a tool not connected yet are open items |
 | 4 | `goals_and_team` | Goals, calendar, team and routing are in `config.json`, and any conflict between goal and budget was decided by the user (an undecided conflict holds this flag) |
 | 5 | `tools` | At least one company or signal source and one way to find people are connected, each tested with one real call and listed in `tools`, with a credit cap for every tool that spends credits |
 | 6 | `lead_store` | With a CRM: one test record was written and the user saw it. Without: the user confirmed that leads land in `lead-sheet.csv`, or the shared sheet they named has the same header row and one test row they saw |
 | 7 | `pilot` | One supervised run delivered leads, the user looked at them, and their corrections are applied |
-| 7 | `schedule` | The scheduled task exists (`schedule.task_reference` is filled) and `goals.start_date` is set |
+| 7 | `schedule` | The workspace is in its permanent location, the scheduled task exists (`schedule.task_reference` is filled) and `goals.start_date` is set |
 
 A default from the template that the user did not confirm (contacts per
-account, deliverable roles, rep language, the Hot and Warm wording) is an
-assumption: keep it, and list all such defaults in one open item so the user
-can confirm them together.
+account, deliverable roles, rep language) is an assumption: keep it, and
+list such defaults in one open item per flag they belong to, so the user can
+confirm them together.
 
 1. **Brief and knowledge base.** Read what already exists before asking
    anything: the website, uploaded decks, case studies, the CRM. Then ask only
@@ -183,13 +191,13 @@ can confirm them together.
    company: a row with only a name is matched by name alone, which misses
    trading names and Arabic or English variants.
 3. **Targeting model.** Build the ICP, DMU, Anti-ICP, trigger events and
-   intent signals from the evidence, show them to the user, and revise until
-   they approve. Write `icp.md` and mirror the criteria and signals into
-   `config.json` scoring, then run `simulate` and deal with what it finds.
-   See `references/targeting-model.md`.
-4. **Goals and team.** Monthly Hot and Warm targets, what Hot and Warm mean
-   for this business, working days and timezone, who is on the sales team and
-   how leads are split. Check the goals against reality before accepting them
+   intent signals from the evidence, and what Hot and Warm mean for this
+   business. Write `icp.md`, mirror it into `config.json`, run `simulate` and
+   fix its `findings`. Then show the user the one-page summary and revise
+   until they say yes; if the model changes after that, show the change and
+   ask again. See `references/targeting-model.md`.
+4. **Goals and team.** Monthly Hot and Warm targets, working days and
+   timezone, who is on the sales team and how leads are split. Check the goals against reality before accepting them
    (see "Credit math" in `references/tool-stack.md`); an impossible target
    produces junk. If the goal and the budget conflict, show the user the
    numbers and let them choose; until they do, record their stated goal, put
@@ -219,9 +227,12 @@ markets. Put what is still open after it as a numbered list of questions,
 most blocking first; if the list is long, say how many there are and ask the
 first five.
 
-If setup has to stop before it is finished, say which step it stopped at and
-why, give the same list of open questions, and do not hand over a scheduled
-prompt.
+If setup has to stop before it is finished, the message has four parts and
+nothing else: which step is the first unfinished one (the `next` line of
+`validate`) and why; what is already written; what a run cannot do yet, in a
+line or two (nowhere to look, where leads would land); and the numbered open
+questions, most blocking first, the first five when there are more. Leave
+out the summary of numbers, and do not hand over a scheduled prompt.
 
 ## Daily run
 
@@ -337,7 +348,7 @@ How to collect the brief and the knowledge base without wearing the user out.
 - How to run the interview
 - Step 1: brief and knowledge base
 - Step 2: existing clients and exclusions
-- Step 4: goals, tier definitions and team
+- Step 4: goals and team
 - When the user does not know
 
 ## How to run the interview
@@ -367,8 +378,11 @@ rather correct a draft than answer a questionnaire.
   The lists below are what to try to learn; only the items named in the flag
   table in `SKILL.md` hold a step back.
 - **Know who you are talking to.** Early on, get the user's name, role and
-  the email the daily report should go to. Their name goes on the approval
-  line in `icp.md`; the email goes in `notifications.recipients`.
+  the email the daily report should go to. Name and role go in `setup.user`
+  and on the approval line in `icp.md`; the email goes in
+  `notifications.recipients`. If the name is not known when they approve,
+  write "Approved by: the user (name not given)" with the date, and add the
+  open item `targeting_approved: name and role of the person who approved`.
 
 ## Step 1: brief and knowledge base
 
@@ -450,7 +464,7 @@ If the company is new and has no clients, say that the ICP will be built from
 the founder's hypothesis and competitor customers, and that the first month is
 partly a test of that hypothesis.
 
-## Step 4: goals, tier definitions and team
+## Step 4: goals and team
 
 **Goals**
 - How many Hot and how many Warm leads per month? Put both in
@@ -468,17 +482,9 @@ partly a test of that hypothesis.
   "Credit math" gives planning figures to use when no tool is connected yet,
   so the choice always has numbers on both sides.
 
-**What Hot and Warm mean here.** Offer the defaults and let them edit:
-- Hot: strong ICP fit, a fresh trigger or intent signal with a source, and a
-  verified email or direct phone for a decision role. A rep should act today.
-  A switchboard number does not count as direct.
-- Warm: good fit and a way to reach someone relevant, but no fresh signal yet,
-  or the contact is not confirmed as a decision maker. Worth a sequence, not a
-  same-day call.
-
-Write the agreed wording into `icp.md` section 7 and the thresholds into
-`config.json` under `scoring.tiers`. Then test that the numbers produce the
-wording: see "Check the thresholds against the weights" in `scoring.md`.
+What Hot and Warm mean was agreed in step 3, with the targeting model. If a
+goal only works with a looser meaning of Hot, that is a change to the model:
+go back, change it, run `simulate` and ask for approval again.
 
 **Calendar**
 - Timezone, working days (Sunday to Thursday in much of the Middle East,
@@ -529,12 +535,17 @@ single owner. The routing still works.
 - **No CRM:** offer a spreadsheet or a Notion database as the lead store; see
   `crm-and-routing.md`.
 - **Hard or soft exclusion not stated:** when the user lists a kind of
-  customer among their bad ones without saying how bad, make it a hard
-  exclusion if they said they lose money or cannot serve them, soft if they
-  only said deals are slow or small. Mark it "(assumed)" and ask.
+  customer among their bad ones without saying how bad, make it hard if that
+  customer cannot buy, cannot or does not pay, cannot be served, or costs
+  them money; soft if the deal is only slower, smaller or more work (long
+  tenders, many approvals). Soft means such a company is still delivered,
+  as Warm at most and with the rule shown to the rep; say that when you ask,
+  because "never send me these" and "send them, but not as Hot" are
+  different answers. Mark it "(assumed)" until they choose.
 - **No budget for data tools:** build the stack from free tiers and web
   research, and size the goals to match. Be clear about the volume this
-  supports.
+  supports. If this session has no web search either, the volume today is
+  zero: say so (see "Credit math" in `tool-stack.md`).
 
 ---
 
@@ -660,10 +671,15 @@ Sources: bad past customers, lost-deal reasons, segments the offer cannot
 serve (wrong country, wrong language, below minimum size, regulated sectors
 the company is not licensed for).
 
-- **Hard exclusions** disqualify outright: put the matched rule in the
-  candidate's `anti_icp` list, or encode it as a must-have that fails.
-- **Soft exclusions** only lower priority: leave them out of scoring and note
-  them in the handoff, or model them as a nice-to-have that is absent.
+- **Hard exclusions** disqualify outright: give the rule a name, list it in
+  `config.json` under `anti_icp.hard`, and put that name in a matching
+  candidate's `anti_icp` list. Or encode it as a must-have that fails.
+- **Soft exclusions** are for customers worth having but not worth a rep's
+  first call of the day (long tenders, many approvals, small deals). Name
+  the rule, list it under `anti_icp.soft`, and put the name in the
+  candidate's `anti_icp` list the same way: the script then delivers the
+  lead as Warm at most, never Hot, with `soft_exclusion:<rule>` shown to the
+  rep. If the user would rather never see them, the rule is hard.
 
 Typical hard exclusions: below a minimum size, agencies and resellers when the
 offer is for end customers, government entities when the company cannot bid,
@@ -721,7 +737,18 @@ The model has to be mirrored into scoring, with matching ids:
   `scoring.tiers`.
 - The title exclusion keywords from the DMU section go in
   `dmu.exclude_title_keywords`, in every language the market uses. A title
-  containing one is disqualified automatically.
+  containing one is disqualified automatically. Matching is on whole words
+  and phrases: "intern" does not catch "International" or "Internal". You do
+  not need to list variants: English plurals and -er forms ("interns",
+  "freelancer") and Arabic words with the article or a feminine ending
+  ("المستشار", "مستشارة" for "مستشار") are caught by the base word.
+- Some senior titles contain an excluded word: "Assistant General Manager"
+  is a deputy, "Head of Student Affairs" runs a department. List the ones
+  this market uses in `dmu.keep_title_phrases`; a title containing one of
+  them is never dropped for a keyword. Check the template's list against the
+  DMU table, and test doubtful titles by putting them through `precheck`.
+- The order in which to work the segments stays in `icp.md` section 2, in
+  words; the daily run reads it there.
 - The roles worth delivering as leads go in `dmu.deliverable_roles`
   (default: economic buyer, decision maker, champion). People in other roles
   are context for the note, not leads. The number of contacts per company
@@ -735,9 +762,12 @@ The model has to be mirrored into scoring, with matching ids:
   first-party data, and technology signals need a technographic tool. List
   what you removed in `icp.md` as "not active yet", and revisit the list
   after step 5.
-- Give every hard Anti-ICP rule a short name in `icp.md` (for example
-  `ride_hailing_platform`); that name is what goes in a candidate's
-  `anti_icp` list. Use an `anti_icp` name for "never, whatever else is true",
+- Give every Anti-ICP rule, hard and soft, a short name in `icp.md` (for
+  example `ride_hailing_platform`), and list the names in `config.json`
+  under `anti_icp.hard` and `anti_icp.soft`. The name is what goes in a
+  candidate's `anti_icp` list; `config.json` decides whether it disqualifies
+  or caps at Warm, and a name it does not list is treated as hard and
+  flagged. Use an `anti_icp` name for "never, whatever else is true",
   and a must-have criterion for "required, and may be unknown at first". Do
   not encode the same rule both ways: when a hard rule is held as a must-have
   ("under 50 employees" as `company_size`), write `must_have:<criterion id>`
@@ -755,6 +785,21 @@ timing is everything.
 
 ## Presenting it for approval
 
+Before showing anything, write `icp.md`, mirror it into `config.json` and
+run `python scripts/sdr.py simulate -w <workspace>`. Fix each of its
+`findings` by changing weights or thresholds; keep one only when changing it
+would break something the user asked for, and then it goes on the page for
+them to accept. This way one yes covers the model and its scoring.
+
+**What Hot and Warm mean here** is part of the model (`icp.md` section 7 and
+`scoring.tiers`). Offer the defaults and let the user edit:
+- Hot: strong ICP fit, a fresh trigger or intent signal with a source, and a
+  verified email or direct phone for a decision role. A rep should act today.
+  A switchboard number does not count as direct.
+- Warm: good fit and a way to reach someone relevant, but no fresh signal
+  yet, or the contact is not confirmed as a decision maker. Worth a sequence,
+  not a same-day call.
+
 Show the model as a one-page summary in the user's language, not as the raw
 file:
 
@@ -768,16 +813,22 @@ file:
 6. "This gives a market of about N companies" (the count).
 7. Two or three real example companies that match, as a sanity check. Run the
    exclusion check on them first.
+8. "A lead is Hot when ..., Warm when ..." (the wording above, as agreed).
+9. "In practice this means" (each `expect` line from `simulate` in plain
+   words, for example "a company that matches everything but has no news and
+   no email yet waits until we find one", and any finding you could not fix).
 
 Items 6 and 7 need a search tool. If none is connected yet, say so, present
 the rest, and add them as open items; they do not hold up the approval.
 
-Ask what looks wrong rather than whether it looks right. Revise, and when the
-user says yes, record their name and the date on the approval line in
-`icp.md` and set `targeting_approved`. Approval is the user's yes to what
-they were shown; a later session must not ask for it again unless the model
-changes. Then mirror the model into `config.json` and run `simulate` (see
-"Check the thresholds against the weights" in `scoring.md`).
+Ask what looks wrong rather than whether it looks right. Revise (and re-run
+`simulate` when a weight, threshold or rule changed), and when the user says
+yes, record their name and the date on the approval line in `icp.md` and set
+`targeting_approved`. Approval is the user's yes to what they were shown; a
+later session must not ask for it again unless the model changes, and when
+it does (a weight, a threshold, a rule, a role), show the change and ask
+again. Until the user has answered, the flag stays false and the question is
+the first open item.
 
 ## Worked example
 
@@ -862,6 +913,8 @@ jobs 1, 3 and 4, a verifier, web search for signals, and a CRM.
    there as available. Tools you recommend that are not connected yet go in
    `tools.recommended_not_connected`, one object each:
    `{"tool": "Hunter", "job": "email_finder", "why": "free tier covers the pilot"}`.
+   A tool that would cover several jobs is still one object, with the jobs
+   as a list: `"job": ["email_finder", "verifier"]`.
 
 If nothing is connected at all, the step is not finished: say plainly that a
 daily run has nowhere to look, give the user the two or three connections to
@@ -963,7 +1016,10 @@ because the tier rules supply them:
   own site counts as unverified.
 - **Warm is about 3 to 6 a working day** from web research alone, so roughly
   60 to 130 a month. This is a planning figure, not a measurement; the pilot
-  replaces it with a real one.
+  replaces it with a real one. It assumes this assistant can search the web
+  and open pages. If it cannot (no search tool in the inventory you took
+  before step 1), the honest number today is zero Warm as well: say that,
+  and give the 60 to 130 only as what web search would add once connected.
 - With a finder's free tier, Hot is capped by the verifications that tier
   allows per month. Read the number from the tool's plan or usage call once
   it is connected.
@@ -1131,6 +1187,23 @@ Also at this company: <other DMU contacts delivered, if any>
 Score: <n> (fit <a> / timing <b> / reach <c>) | Found via: <sources>
 ```
 
+Use these labels, so every run and every rep sees the same ones:
+
+| English | Egyptian Arabic | Standard Arabic |
+|---|---|---|
+| Why this company | ليه الشركة دي | لماذا هذه الشركة |
+| Why now | ليه دلوقتي | لماذا الآن |
+| Who this is | مين الشخص ده | من هو |
+| Reach | طرق التواصل | طرق التواصل |
+| Suggested opener | Opener مقترح | افتتاحية مقترحة |
+| Also at this company | كمان في نفس الشركة | أيضاً في نفس الشركة |
+| Score / Found via | Score / المصدر | Score / المصدر |
+| Check before contacting | تنبيهات | تنبيهات |
+
+For another language, translate them once and keep the same wording in
+every run. The last label is for the warnings described below; leave the
+line out when there are none.
+
 A good opener refers to the specific event and connects it to a result the
 user has delivered for a similar client. It is a suggestion for a human to
 edit, not a message to send.
@@ -1289,7 +1362,11 @@ commonest way this skill disappoints.
   a narrower set of connectors than an interactive one. Name the connectors
   the run needs when creating the task, and check after the first scheduled
   run that every tool in `config.json` `tools` was reachable.
-- **A way to reach the workspace.** See "The workspace" in `SKILL.md`.
+- **A way to reach the workspace.** See "The workspace" in `SKILL.md`. If
+  setup started in a working folder, move the workspace to
+  `storage.planned_location` first and put the new place in
+  `storage.workspace_location`: `validate` reports an error when a workspace
+  in a temporary folder is marked as scheduled.
 - **Somewhere to deliver the report** that the user will actually see.
 
 ## The scheduled prompt
@@ -1501,6 +1578,12 @@ distribution" does not, because cold chain is a guess. If you would have to
 guess, leave it unknown: an unknown must-have still allows Warm, and the
 flag tells the rep what to check.
 
+**Setting `anti_icp`.** List the names of the Anti-ICP rules the company
+matches, exactly as `icp.md` section 4 and `config.json` `anti_icp` spell
+them, hard and soft alike. The script knows which is which. A rule held as a
+must-have (`must_have:<criterion id>` in `icp.md`) is not listed here: set
+that criterion to `false` in `fit` instead.
+
 **Setting `signals`.** A signal needs a type from `config.json`, a date and a
 source.
 
@@ -1660,6 +1743,10 @@ more enrichment attempt with the next provider in `tools.email_finder`, if
 there is one, then re-run `pipeline`.
 `account_has_do_not_contact_person` means someone else at that company asked
 not to be contacted: deliver the lead, and say so in the note.
+`soft_exclusion:<rule>` means the company falls under a soft Anti-ICP rule:
+it is delivered as Warm, and the note says which rule and why it matters to
+the rep. `anti_icp_rule_not_in_config:<name>` means you used a rule name
+`config.json` does not list: check the spelling against `icp.md`.
 `phone_type_unknown_not_counted_as_direct` and `routing_country_ignored` are
 information for the note, not errors.
 
@@ -2065,8 +2152,11 @@ Field rules:
   `true` = confirmed, `false` = confirmed not, missing or `null` = unknown.
   A tool that looked and answered "none" or "0" confirms `false`; a field the
   tool left empty or `null` is unknown.
-- `anti_icp`: names of hard exclusion rules this company matches. Any entry
-  disqualifies it.
+- `anti_icp`: names of the Anti-ICP rules this company matches, as written
+  in `icp.md` section 4 and listed in `config.json` under `anti_icp.hard` and
+  `anti_icp.soft`. A hard rule disqualifies. A soft rule keeps the lead out
+  of Hot and adds `soft_exclusion:<rule>`. A name `config.json` does not list
+  is treated as hard and flagged `anti_icp_rule_not_in_config`.
 - `signals[].type`: an id from `scoring.timing.signals`. Each needs a
   `source_url`, and a `date` (YYYY-MM-DD) unless the signal is evergreen.
   `source_url` is the page you read, or `tool:<name>` when a data tool
@@ -2131,11 +2221,15 @@ may be deliverable, but it does not reach this person.
 
 Checked in this order:
 
-1. **Disqualified** if any `anti_icp` rule matched, any must-have criterion
-   is `false`, the job title contains a keyword from
-   `dmu.exclude_title_keywords` (matched on whole words, so "intern" does not
-   catch "International"), or `dmu_role` is set and is not in
-   `dmu.deliverable_roles`. Every reason that applies is listed. At the
+1. **Disqualified** if a hard `anti_icp` rule matched, any must-have
+   criterion is `false`, the job title contains a keyword from
+   `dmu.exclude_title_keywords`, or `dmu_role` is set and is not in
+   `dmu.deliverable_roles`. Keywords match whole words and phrases, so
+   "intern" does not catch "International"; English plurals and -er forms and
+   Arabic articles and feminine endings are folded, so "freelance" catches
+   "Freelancer" and "مستشار" catches "المستشارة". A title containing a phrase
+   from `dmu.keep_title_phrases` ("Assistant General Manager") is never
+   dropped for a keyword. Every reason that applies is listed. At the
    shortlist stage a company is also dropped when it could not reach Warm
    even with a perfect contact and every unknown criterion confirmed
    (`cannot_reach_warm`). A company that reaches Warm only if its unknown
@@ -2149,29 +2243,39 @@ Checked in this order:
    - `dmu_role` is in `tiers.hot.roles`
    - no must-have criterion is unknown
    - `contact_unconfirmed` is not set
+   - no soft `anti_icp` rule matched
 3. **Warm** if the score is at least `tiers.warm.min_score` (default 50) and
    there is at least one contact route (email, phone or LinkedIn URL).
 4. **Nurture** otherwise: recorded, not delivered, not counted.
 
 A Warm lead carries one `not_hot_because:` flag for each thing that kept it
 out of Hot: `score_73_of_75`, `no_fresh_signal`, `no_verified_contact`,
-`not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`. Those
-flags are the fastest way to see what to fix, and near misses on score are
-worth a line in the report.
+`not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`,
+`soft_exclusion`. Those flags are the fastest way to see what to fix, and
+near misses on score are worth a line in the report.
 
 **Check the thresholds against the weights.** After setting weights in setup,
 run `python scripts/sdr.py simulate -w <workspace>`. It scores made-up leads
 with the real config and writes nothing: the ideal lead, a full-fit company
 with each signal on its own and only a verified email, full fit with no
 signal, full fit minus each nice-to-have reached only through LinkedIn, and
-a company with nothing but the must-haves. Its `findings` name the cliff
-edges: a signal too weak to make an otherwise ideal lead Hot, a single
-missing nice-to-have that drops a lead below Warm, a must-haves-only company
-that one signal makes Hot. For each finding, either change the weights or
-thresholds, or show it to the user in plain words ("a company that matches
-everything but has no visible pain will not be delivered unless we find an
-email") and record that they accepted it in the `icp.md` change log. Do this
-before the pilot, not after.
+a company with nothing but the must-haves. The output has two lists:
+
+- `findings`: results that contradict what most people mean by Hot and Warm
+  (the ideal lead is not Hot, a fresh signal too weak to make an otherwise
+  ideal lead Hot, a full-fit company with a LinkedIn profile that is not
+  Warm). Fix each by changing weights or thresholds. Keep one only if the
+  user accepts it in plain words, and record that in the `icp.md` change
+  log. The template's own weights produce no findings.
+- `expect`: how the model behaves, with nothing to fix (an evergreen signal
+  never makes a lead Hot alone; a company missing a nice-to-have, with no
+  signal and only LinkedIn, waits in Nurture; whether a must-haves-only
+  company can be Hot; what a soft exclusion does). Read these to the user in
+  plain words as part of the approval ("a company that matches everything
+  but has no visible pain will not be delivered until we find an email").
+
+Run it before asking for approval in step 3, and again whenever a weight,
+threshold or rule changes.
 
 ## Duplicate rules
 
@@ -2572,16 +2676,19 @@ Mark exactly one role "yes" under Approach first, and put the same role in `dmu.
 Title keywords to search: TODO
 Title keywords to exclude (interns, students, assistants, consultants...): TODO
 (One line, comma-separated, the same words as `dmu.exclude_title_keywords` in config.json; `validate` compares them.)
+Senior titles to keep even though they contain one of those words (`dmu.keep_title_phrases`): TODO
 Roles that are delivered as leads (must equal `dmu.deliverable_roles` in config.json): TODO
 Contacts to deliver per account (must equal `dedupe.max_contacts_per_account`): TODO (default 2; the role marked "approach first", then the economic buyer)
 
 ## 4. Anti-ICP
-Hard exclusions disqualify a company outright. Soft exclusions lower priority.
+Hard exclusions disqualify a company outright. Soft exclusions are delivered
+as Warm at most, never Hot, with the rule shown to the rep. Every rule name
+is also listed in `config.json` under `anti_icp.hard` or `anti_icp.soft`.
 
 | Type | Rule name (goes in a candidate's `anti_icp` list) | Rule | Why |
 |---|---|---|---|
 | hard | TODO_rule_name (or `must_have:<criterion id>` when the rule is held as a must-have) | TODO | TODO |
-| soft | | TODO | TODO |
+| soft | TODO_rule_name | TODO | TODO |
 
 Always excluded, whatever the fit: existing clients, open deals, competitors,
 partners and anyone on the do-not-contact list (`exclusions.csv`).
@@ -2675,8 +2782,8 @@ report; add the ones that worked here at the weekly review.
         "leadership_change": {"points": 18, "window_days": 90},
         "hiring_relevant_roles": {"points": 15, "window_days": 45},
         "expansion": {"points": 15, "window_days": 90},
-        "tech_change": {"points": 12, "window_days": 120},
-        "public_pain_statement": {"points": 12, "window_days": 60},
+        "tech_change": {"points": 13, "window_days": 120},
+        "public_pain_statement": {"points": 13, "window_days": 60},
         "tech_in_use": {"points": 8, "window_days": null}
       }
     },
@@ -2704,7 +2811,12 @@ report; add the ones that worked here at the weekly review.
   "dmu": {
     "approach_first": "",
     "deliverable_roles": ["economic_buyer", "decision_maker", "champion"],
-    "exclude_title_keywords": ["intern", "student", "trainee", "assistant", "freelance", "volunteer", "متدرب", "طالب"]
+    "exclude_title_keywords": ["intern", "student", "trainee", "assistant", "freelance", "volunteer", "متدرب", "طالب"],
+    "keep_title_phrases": ["assistant general manager", "assistant managing director", "assistant director", "assistant vice president", "مساعد المدير العام", "مساعد العضو المنتدب"]
+  },
+  "anti_icp": {
+    "hard": [],
+    "soft": []
   },
   "dedupe": {
     "max_contacts_per_account": 2,
@@ -2766,9 +2878,11 @@ report; add the ones that worked here at the weekly review.
     "task_reference": ""
   },
   "storage": {
-    "workspace_location": ""
+    "workspace_location": "",
+    "planned_location": ""
   },
   "setup": {
+    "user": {"name": "", "role": ""},
     "steps": {
       "brief": false,
       "exclusions": false,

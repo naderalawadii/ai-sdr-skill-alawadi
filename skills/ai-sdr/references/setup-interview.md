@@ -6,7 +6,7 @@ How to collect the brief and the knowledge base without wearing the user out.
 - How to run the interview
 - Step 1: brief and knowledge base
 - Step 2: existing clients and exclusions
-- Step 4: goals, tier definitions and team
+- Step 4: goals and team
 - When the user does not know
 
 ## How to run the interview
@@ -36,8 +36,11 @@ rather correct a draft than answer a questionnaire.
   The lists below are what to try to learn; only the items named in the flag
   table in `SKILL.md` hold a step back.
 - **Know who you are talking to.** Early on, get the user's name, role and
-  the email the daily report should go to. Their name goes on the approval
-  line in `icp.md`; the email goes in `notifications.recipients`.
+  the email the daily report should go to. Name and role go in `setup.user`
+  and on the approval line in `icp.md`; the email goes in
+  `notifications.recipients`. If the name is not known when they approve,
+  write "Approved by: the user (name not given)" with the date, and add the
+  open item `targeting_approved: name and role of the person who approved`.
 
 ## Step 1: brief and knowledge base
 
@@ -119,7 +122,7 @@ If the company is new and has no clients, say that the ICP will be built from
 the founder's hypothesis and competitor customers, and that the first month is
 partly a test of that hypothesis.
 
-## Step 4: goals, tier definitions and team
+## Step 4: goals and team
 
 **Goals**
 - How many Hot and how many Warm leads per month? Put both in
@@ -137,17 +140,9 @@ partly a test of that hypothesis.
   "Credit math" gives planning figures to use when no tool is connected yet,
   so the choice always has numbers on both sides.
 
-**What Hot and Warm mean here.** Offer the defaults and let them edit:
-- Hot: strong ICP fit, a fresh trigger or intent signal with a source, and a
-  verified email or direct phone for a decision role. A rep should act today.
-  A switchboard number does not count as direct.
-- Warm: good fit and a way to reach someone relevant, but no fresh signal yet,
-  or the contact is not confirmed as a decision maker. Worth a sequence, not a
-  same-day call.
-
-Write the agreed wording into `icp.md` section 7 and the thresholds into
-`config.json` under `scoring.tiers`. Then test that the numbers produce the
-wording: see "Check the thresholds against the weights" in `scoring.md`.
+What Hot and Warm mean was agreed in step 3, with the targeting model. If a
+goal only works with a looser meaning of Hot, that is a change to the model:
+go back, change it, run `simulate` and ask for approval again.
 
 **Calendar**
 - Timezone, working days (Sunday to Thursday in much of the Middle East,
@@ -198,9 +193,14 @@ single owner. The routing still works.
 - **No CRM:** offer a spreadsheet or a Notion database as the lead store; see
   `crm-and-routing.md`.
 - **Hard or soft exclusion not stated:** when the user lists a kind of
-  customer among their bad ones without saying how bad, make it a hard
-  exclusion if they said they lose money or cannot serve them, soft if they
-  only said deals are slow or small. Mark it "(assumed)" and ask.
+  customer among their bad ones without saying how bad, make it hard if that
+  customer cannot buy, cannot or does not pay, cannot be served, or costs
+  them money; soft if the deal is only slower, smaller or more work (long
+  tenders, many approvals). Soft means such a company is still delivered,
+  as Warm at most and with the rule shown to the rep; say that when you ask,
+  because "never send me these" and "send them, but not as Hot" are
+  different answers. Mark it "(assumed)" until they choose.
 - **No budget for data tools:** build the stack from free tiers and web
   research, and size the goals to match. Be clear about the volume this
-  supports.
+  supports. If this session has no web search either, the volume today is
+  zero: say so (see "Credit math" in `tool-stack.md`).

@@ -118,10 +118,15 @@ Sources: bad past customers, lost-deal reasons, segments the offer cannot
 serve (wrong country, wrong language, below minimum size, regulated sectors
 the company is not licensed for).
 
-- **Hard exclusions** disqualify outright: put the matched rule in the
-  candidate's `anti_icp` list, or encode it as a must-have that fails.
-- **Soft exclusions** only lower priority: leave them out of scoring and note
-  them in the handoff, or model them as a nice-to-have that is absent.
+- **Hard exclusions** disqualify outright: give the rule a name, list it in
+  `config.json` under `anti_icp.hard`, and put that name in a matching
+  candidate's `anti_icp` list. Or encode it as a must-have that fails.
+- **Soft exclusions** are for customers worth having but not worth a rep's
+  first call of the day (long tenders, many approvals, small deals). Name
+  the rule, list it under `anti_icp.soft`, and put the name in the
+  candidate's `anti_icp` list the same way: the script then delivers the
+  lead as Warm at most, never Hot, with `soft_exclusion:<rule>` shown to the
+  rep. If the user would rather never see them, the rule is hard.
 
 Typical hard exclusions: below a minimum size, agencies and resellers when the
 offer is for end customers, government entities when the company cannot bid,
@@ -179,7 +184,18 @@ The model has to be mirrored into scoring, with matching ids:
   `scoring.tiers`.
 - The title exclusion keywords from the DMU section go in
   `dmu.exclude_title_keywords`, in every language the market uses. A title
-  containing one is disqualified automatically.
+  containing one is disqualified automatically. Matching is on whole words
+  and phrases: "intern" does not catch "International" or "Internal". You do
+  not need to list variants: English plurals and -er forms ("interns",
+  "freelancer") and Arabic words with the article or a feminine ending
+  ("المستشار", "مستشارة" for "مستشار") are caught by the base word.
+- Some senior titles contain an excluded word: "Assistant General Manager"
+  is a deputy, "Head of Student Affairs" runs a department. List the ones
+  this market uses in `dmu.keep_title_phrases`; a title containing one of
+  them is never dropped for a keyword. Check the template's list against the
+  DMU table, and test doubtful titles by putting them through `precheck`.
+- The order in which to work the segments stays in `icp.md` section 2, in
+  words; the daily run reads it there.
 - The roles worth delivering as leads go in `dmu.deliverable_roles`
   (default: economic buyer, decision maker, champion). People in other roles
   are context for the note, not leads. The number of contacts per company
@@ -193,9 +209,12 @@ The model has to be mirrored into scoring, with matching ids:
   first-party data, and technology signals need a technographic tool. List
   what you removed in `icp.md` as "not active yet", and revisit the list
   after step 5.
-- Give every hard Anti-ICP rule a short name in `icp.md` (for example
-  `ride_hailing_platform`); that name is what goes in a candidate's
-  `anti_icp` list. Use an `anti_icp` name for "never, whatever else is true",
+- Give every Anti-ICP rule, hard and soft, a short name in `icp.md` (for
+  example `ride_hailing_platform`), and list the names in `config.json`
+  under `anti_icp.hard` and `anti_icp.soft`. The name is what goes in a
+  candidate's `anti_icp` list; `config.json` decides whether it disqualifies
+  or caps at Warm, and a name it does not list is treated as hard and
+  flagged. Use an `anti_icp` name for "never, whatever else is true",
   and a must-have criterion for "required, and may be unknown at first". Do
   not encode the same rule both ways: when a hard rule is held as a must-have
   ("under 50 employees" as `company_size`), write `must_have:<criterion id>`
@@ -213,6 +232,21 @@ timing is everything.
 
 ## Presenting it for approval
 
+Before showing anything, write `icp.md`, mirror it into `config.json` and
+run `python scripts/sdr.py simulate -w <workspace>`. Fix each of its
+`findings` by changing weights or thresholds; keep one only when changing it
+would break something the user asked for, and then it goes on the page for
+them to accept. This way one yes covers the model and its scoring.
+
+**What Hot and Warm mean here** is part of the model (`icp.md` section 7 and
+`scoring.tiers`). Offer the defaults and let the user edit:
+- Hot: strong ICP fit, a fresh trigger or intent signal with a source, and a
+  verified email or direct phone for a decision role. A rep should act today.
+  A switchboard number does not count as direct.
+- Warm: good fit and a way to reach someone relevant, but no fresh signal
+  yet, or the contact is not confirmed as a decision maker. Worth a sequence,
+  not a same-day call.
+
 Show the model as a one-page summary in the user's language, not as the raw
 file:
 
@@ -226,16 +260,22 @@ file:
 6. "This gives a market of about N companies" (the count).
 7. Two or three real example companies that match, as a sanity check. Run the
    exclusion check on them first.
+8. "A lead is Hot when ..., Warm when ..." (the wording above, as agreed).
+9. "In practice this means" (each `expect` line from `simulate` in plain
+   words, for example "a company that matches everything but has no news and
+   no email yet waits until we find one", and any finding you could not fix).
 
 Items 6 and 7 need a search tool. If none is connected yet, say so, present
 the rest, and add them as open items; they do not hold up the approval.
 
-Ask what looks wrong rather than whether it looks right. Revise, and when the
-user says yes, record their name and the date on the approval line in
-`icp.md` and set `targeting_approved`. Approval is the user's yes to what
-they were shown; a later session must not ask for it again unless the model
-changes. Then mirror the model into `config.json` and run `simulate` (see
-"Check the thresholds against the weights" in `scoring.md`).
+Ask what looks wrong rather than whether it looks right. Revise (and re-run
+`simulate` when a weight, threshold or rule changed), and when the user says
+yes, record their name and the date on the approval line in `icp.md` and set
+`targeting_approved`. Approval is the user's yes to what they were shown; a
+later session must not ask for it again unless the model changes, and when
+it does (a weight, a threshold, a rule, a role), show the change and ask
+again. Until the user has answered, the flag stays false and the question is
+the first open item.
 
 ## Worked example
 

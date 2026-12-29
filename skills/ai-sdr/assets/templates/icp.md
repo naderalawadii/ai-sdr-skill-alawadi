@@ -44,16 +44,19 @@ Mark exactly one role "yes" under Approach first, and put the same role in `dmu.
 Title keywords to search: TODO
 Title keywords to exclude (interns, students, assistants, consultants...): TODO
 (One line, comma-separated, the same words as `dmu.exclude_title_keywords` in config.json; `validate` compares them.)
+Senior titles to keep even though they contain one of those words (`dmu.keep_title_phrases`): TODO
 Roles that are delivered as leads (must equal `dmu.deliverable_roles` in config.json): TODO
 Contacts to deliver per account (must equal `dedupe.max_contacts_per_account`): TODO (default 2; the role marked "approach first", then the economic buyer)
 
 ## 4. Anti-ICP
-Hard exclusions disqualify a company outright. Soft exclusions lower priority.
+Hard exclusions disqualify a company outright. Soft exclusions are delivered
+as Warm at most, never Hot, with the rule shown to the rep. Every rule name
+is also listed in `config.json` under `anti_icp.hard` or `anti_icp.soft`.
 
 | Type | Rule name (goes in a candidate's `anti_icp` list) | Rule | Why |
 |---|---|---|---|
 | hard | TODO_rule_name (or `must_have:<criterion id>` when the rule is held as a must-have) | TODO | TODO |
-| soft | | TODO | TODO |
+| soft | TODO_rule_name | TODO | TODO |
 
 Always excluded, whatever the fit: existing clients, open deals, competitors,
 partners and anyone on the do-not-contact list (`exclusions.csv`).

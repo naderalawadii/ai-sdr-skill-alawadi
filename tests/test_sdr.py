@@ -672,6 +672,56 @@ class FieldLessons(Base):
         self.assertIn("  > Better line one", report)
         self.assertEqual(len(sdr.load_ledger(self.ws)), 1)
 
+    def test_title_keywords_catch_variants_but_not_lookalikes(self):
+        self.cfg["dmu"]["exclude_title_keywords"] = ["intern", "assistant", "freelance", "مستشار", "طالب",
+                                                     "sales engineer"]
+        self.cfg["dmu"]["keep_title_phrases"] = ["assistant general manager", "مساعد المدير العام"]
+        caught = {"المستشار المالي": "مستشار", "مستشارة موارد بشرية": "مستشار", "طالبة تدريب": "طالب",
+                  "Freelancer HR Advisor": "freelance", "Interns Coordinator": "intern",
+                  "Sales Engineers": "sales engineer", "Executive Assistant": "assistant"}
+        for title, word in caught.items():
+            self.assertEqual(sdr.title_is_excluded(self.cfg, title), word, title)
+        for title in ("International Sales Manager", "Internal Audit Director",
+                      "Assistant General Manager", "مساعد المدير العام", "Chief Operating Officer"):
+            self.assertEqual(sdr.title_is_excluded(self.cfg, title), "", title)
+
+    def test_soft_exclusion_caps_at_warm_and_hard_disqualifies(self):
+        self.cfg["anti_icp"] = {"hard": ["reseller"], "soft": ["government_entity"]}
+        self.save_cfg()
+        plain = sdr.score_candidate(self.cfg, candidate(), sdr.parse_date("2026-03-10"))
+        soft = sdr.score_candidate(self.cfg, candidate(anti_icp=["government_entity"]),
+                                   sdr.parse_date("2026-03-10"))
+        hard = sdr.score_candidate(self.cfg, candidate(anti_icp=["reseller"]), sdr.parse_date("2026-03-10"))
+        typo = sdr.score_candidate(self.cfg, candidate(anti_icp=["goverment"]), sdr.parse_date("2026-03-10"))
+        self.assertEqual((plain["tier"], soft["tier"], hard["tier"], typo["tier"]),
+                         ("hot", "warm", "disqualified", "disqualified"))
+        self.assertEqual(soft["score"], plain["score"])
+        self.assertIn("soft_exclusion:government_entity", soft["flags"])
+        self.assertIn("not_hot_because:soft_exclusion", soft["flags"])
+        self.assertIn("anti_icp_rule_not_in_config:goverment", typo["flags"])
+
+    def test_template_config_has_no_simulate_findings(self):
+        ws = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, ws, True)
+        run("init", "-w", ws)
+        out = json.loads(run("simulate", "-w", ws, "--date", "2026-03-10")[1])
+        self.assertEqual(out["findings"], [])
+        self.assertTrue(out["expect"])
+
+    def test_validate_ignores_template_instructions_and_refuses_scheduled_temp_folder(self):
+        ws = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, ws, True)
+        run("init", "-w", ws)
+        out = json.loads(run("validate", "-w", ws)[1])
+        self.assertFalse(any("OPEN:" in w for w in out["warnings"]))
+        self.cfg["storage"] = {"workspace_location": "/tmp/somewhere/ws"}
+        self.cfg["setup"]["steps"]["schedule"] = True
+        self.cfg["anti_icp"] = {"hard": ["x"], "soft": ["X"]}
+        self.save_cfg()
+        out = json.loads(run("validate", "-w", self.ws)[1])
+        self.assertTrue(any("temporary" in e for e in out["errors"]))
+        self.assertTrue(any("both hard and soft" in e for e in out["errors"]))
+
     def test_near_miss_says_why(self):
         self.cfg["scoring"]["tiers"]["hot"]["min_score"] = 90
         self.save_cfg()
@@ -783,7 +833,12 @@ class FieldLessons(Base):
         before = sorted(os.listdir(self.ws))
         out = json.loads(run("simulate", "-w", self.ws, "--date", "2026-03-10")[1])
         self.assertEqual(out["cases"][0]["tier"], "hot")
-        self.assertTrue(any("alone cannot make" in f for f in out["findings"]))
+        self.assertIn("findings", out)
+        self.assertTrue(out["expect"])
+        self.cfg["scoring"]["timing"]["signals"]["weak_one"] = {"points": 5, "window_days": 30}
+        self.save_cfg()
+        out = json.loads(run("simulate", "-w", self.ws, "--date", "2026-03-10")[1])
+        self.assertTrue(any("alone cannot make" in f and "weak_one" in f for f in out["findings"]))
         self.assertEqual(sorted(os.listdir(self.ws)), before)
 
     def test_every_hard_reason_is_reported(self):

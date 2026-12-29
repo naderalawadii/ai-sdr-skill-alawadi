@@ -57,8 +57,11 @@ Field rules:
   `true` = confirmed, `false` = confirmed not, missing or `null` = unknown.
   A tool that looked and answered "none" or "0" confirms `false`; a field the
   tool left empty or `null` is unknown.
-- `anti_icp`: names of hard exclusion rules this company matches. Any entry
-  disqualifies it.
+- `anti_icp`: names of the Anti-ICP rules this company matches, as written
+  in `icp.md` section 4 and listed in `config.json` under `anti_icp.hard` and
+  `anti_icp.soft`. A hard rule disqualifies. A soft rule keeps the lead out
+  of Hot and adds `soft_exclusion:<rule>`. A name `config.json` does not list
+  is treated as hard and flagged `anti_icp_rule_not_in_config`.
 - `signals[].type`: an id from `scoring.timing.signals`. Each needs a
   `source_url`, and a `date` (YYYY-MM-DD) unless the signal is evergreen.
   `source_url` is the page you read, or `tool:<name>` when a data tool
@@ -123,11 +126,15 @@ may be deliverable, but it does not reach this person.
 
 Checked in this order:
 
-1. **Disqualified** if any `anti_icp` rule matched, any must-have criterion
-   is `false`, the job title contains a keyword from
-   `dmu.exclude_title_keywords` (matched on whole words, so "intern" does not
-   catch "International"), or `dmu_role` is set and is not in
-   `dmu.deliverable_roles`. Every reason that applies is listed. At the
+1. **Disqualified** if a hard `anti_icp` rule matched, any must-have
+   criterion is `false`, the job title contains a keyword from
+   `dmu.exclude_title_keywords`, or `dmu_role` is set and is not in
+   `dmu.deliverable_roles`. Keywords match whole words and phrases, so
+   "intern" does not catch "International"; English plurals and -er forms and
+   Arabic articles and feminine endings are folded, so "freelance" catches
+   "Freelancer" and "مستشار" catches "المستشارة". A title containing a phrase
+   from `dmu.keep_title_phrases` ("Assistant General Manager") is never
+   dropped for a keyword. Every reason that applies is listed. At the
    shortlist stage a company is also dropped when it could not reach Warm
    even with a perfect contact and every unknown criterion confirmed
    (`cannot_reach_warm`). A company that reaches Warm only if its unknown
@@ -141,29 +148,39 @@ Checked in this order:
    - `dmu_role` is in `tiers.hot.roles`
    - no must-have criterion is unknown
    - `contact_unconfirmed` is not set
+   - no soft `anti_icp` rule matched
 3. **Warm** if the score is at least `tiers.warm.min_score` (default 50) and
    there is at least one contact route (email, phone or LinkedIn URL).
 4. **Nurture** otherwise: recorded, not delivered, not counted.
 
 A Warm lead carries one `not_hot_because:` flag for each thing that kept it
 out of Hot: `score_73_of_75`, `no_fresh_signal`, `no_verified_contact`,
-`not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`. Those
-flags are the fastest way to see what to fix, and near misses on score are
-worth a line in the report.
+`not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`,
+`soft_exclusion`. Those flags are the fastest way to see what to fix, and
+near misses on score are worth a line in the report.
 
 **Check the thresholds against the weights.** After setting weights in setup,
 run `python scripts/sdr.py simulate -w <workspace>`. It scores made-up leads
 with the real config and writes nothing: the ideal lead, a full-fit company
 with each signal on its own and only a verified email, full fit with no
 signal, full fit minus each nice-to-have reached only through LinkedIn, and
-a company with nothing but the must-haves. Its `findings` name the cliff
-edges: a signal too weak to make an otherwise ideal lead Hot, a single
-missing nice-to-have that drops a lead below Warm, a must-haves-only company
-that one signal makes Hot. For each finding, either change the weights or
-thresholds, or show it to the user in plain words ("a company that matches
-everything but has no visible pain will not be delivered unless we find an
-email") and record that they accepted it in the `icp.md` change log. Do this
-before the pilot, not after.
+a company with nothing but the must-haves. The output has two lists:
+
+- `findings`: results that contradict what most people mean by Hot and Warm
+  (the ideal lead is not Hot, a fresh signal too weak to make an otherwise
+  ideal lead Hot, a full-fit company with a LinkedIn profile that is not
+  Warm). Fix each by changing weights or thresholds. Keep one only if the
+  user accepts it in plain words, and record that in the `icp.md` change
+  log. The template's own weights produce no findings.
+- `expect`: how the model behaves, with nothing to fix (an evergreen signal
+  never makes a lead Hot alone; a company missing a nice-to-have, with no
+  signal and only LinkedIn, waits in Nurture; whether a must-haves-only
+  company can be Hot; what a soft exclusion does). Read these to the user in
+  plain words as part of the approval ("a company that matches everything
+  but has no visible pain will not be delivered until we find an email").
+
+Run it before asking for approval in step 3, and again whenever a weight,
+threshold or rule changes.
 
 ## Duplicate rules
 

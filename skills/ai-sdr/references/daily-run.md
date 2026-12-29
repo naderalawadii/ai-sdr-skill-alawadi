@@ -115,6 +115,12 @@ distribution" does not, because cold chain is a guess. If you would have to
 guess, leave it unknown: an unknown must-have still allows Warm, and the
 flag tells the rep what to check.
 
+**Setting `anti_icp`.** List the names of the Anti-ICP rules the company
+matches, exactly as `icp.md` section 4 and `config.json` `anti_icp` spell
+them, hard and soft alike. The script knows which is which. A rule held as a
+must-have (`must_have:<criterion id>` in `icp.md`) is not listed here: set
+that criterion to `false` in `fit` instead.
+
 **Setting `signals`.** A signal needs a type from `config.json`, a date and a
 source.
 
@@ -274,6 +280,10 @@ more enrichment attempt with the next provider in `tools.email_finder`, if
 there is one, then re-run `pipeline`.
 `account_has_do_not_contact_person` means someone else at that company asked
 not to be contacted: deliver the lead, and say so in the note.
+`soft_exclusion:<rule>` means the company falls under a soft Anti-ICP rule:
+it is delivered as Warm, and the note says which rule and why it matters to
+the rep. `anti_icp_rule_not_in_config:<name>` means you used a rule name
+`config.json` does not list: check the spelling against `icp.md`.
 `phone_type_unknown_not_counted_as_direct` and `routing_country_ignored` are
 information for the note, not errors.
 

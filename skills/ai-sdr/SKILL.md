@@ -93,9 +93,12 @@ nothing can pick up where the last one stopped.
 Create it with `python scripts/sdr.py init --workspace <dir>` (templates are
 in `assets/templates/`). Before step 1, ask the user where it should live and
 offer the options below; every step writes to it. If they have not decided,
-start in a working folder, add the open item `schedule: choose a permanent
-workspace location`, and move the folder before scheduling. `validate` warns
-when the location looks temporary.
+or want to start here and move later, start in a working folder:
+`storage.workspace_location` is where the files are now,
+`storage.planned_location` is where they said it will go, and the open item
+`schedule: move the workspace to <place>` stays until it has moved.
+`validate` warns while the location looks temporary and refuses a workspace
+that is scheduled from one.
 
 **Where it lives matters more than anything else in setup**, because many
 agents start each scheduled run on a clean machine:
@@ -127,29 +130,34 @@ session (search, data tools, CRM, scheduler) and write the date in
 `tools.inventory_date`, so an empty tool list means "looked, found none".
 
 **When a flag goes true.** Each flag has one test, below. Set it as soon as
-the test is met. Anything else that is missing (an unanswered question, a
-count that needs a tool you do not have yet, a default nobody confirmed) is an
-open item: it never holds a flag. Write it in `setup.open_items` as
+the test is met. Where the test names something the user must say or see
+(the yes in step 3, the choice in step 4, the confirmation in step 6, the
+pilot in step 7), the flag waits for it: nobody has agreed until they have.
+Anything else that is missing (an unanswered question, a count that needs a
+tool you do not have yet, a default nobody confirmed) is an open item: it
+never holds a flag. Write it in `setup.open_items` as
 `"<flag>: <what is missing and who can close it>"`, in English, and carry on.
-`validate` prints the open items every time; go through them with the user
-before the pilot, and again in each report until they are closed. Never fill
-a gap with a guess to make a step look finished.
+A held flag does not stop the work: write what the user has already said for
+the later steps too, and leave each flag to its own test. `validate` prints
+the open items every time; go through them with the user before the pilot,
+and again in each report until they are closed. Never fill a gap with a
+guess to make a step look finished.
 
 | Step | Flag | True when |
 |---|---|---|
 | 1 | `brief` | `company-profile.md` states the offer, the markets and at least one proof point, with no `TODO` left. A question the user was asked and did not answer is written `OPEN: <question>`, not left blank or guessed |
 | 2 | `exclusions` | Every client the user gave is in `exclusions.csv`, and the user was asked for open deals, competitors, partners and do-not-contact entries ("none" is an answer) |
-| 3 | `targeting_approved` | The user said yes to the targeting as shown, `config.json` scoring mirrors `icp.md`, and the findings of `simulate` were fixed or accepted by the user. A market count or example companies that need a tool not connected yet are open items |
+| 3 | `targeting_approved` | `config.json` mirrors `icp.md`, `simulate` has no `findings` left that the user has not been shown, and the user said yes to the one-page summary, which includes what Hot and Warm mean and what `simulate` says the scoring will do. A market count or example companies that need a tool not connected yet are open items |
 | 4 | `goals_and_team` | Goals, calendar, team and routing are in `config.json`, and any conflict between goal and budget was decided by the user (an undecided conflict holds this flag) |
 | 5 | `tools` | At least one company or signal source and one way to find people are connected, each tested with one real call and listed in `tools`, with a credit cap for every tool that spends credits |
 | 6 | `lead_store` | With a CRM: one test record was written and the user saw it. Without: the user confirmed that leads land in `lead-sheet.csv`, or the shared sheet they named has the same header row and one test row they saw |
 | 7 | `pilot` | One supervised run delivered leads, the user looked at them, and their corrections are applied |
-| 7 | `schedule` | The scheduled task exists (`schedule.task_reference` is filled) and `goals.start_date` is set |
+| 7 | `schedule` | The workspace is in its permanent location, the scheduled task exists (`schedule.task_reference` is filled) and `goals.start_date` is set |
 
 A default from the template that the user did not confirm (contacts per
-account, deliverable roles, rep language, the Hot and Warm wording) is an
-assumption: keep it, and list all such defaults in one open item so the user
-can confirm them together.
+account, deliverable roles, rep language) is an assumption: keep it, and
+list such defaults in one open item per flag they belong to, so the user can
+confirm them together.
 
 1. **Brief and knowledge base.** Read what already exists before asking
    anything: the website, uploaded decks, case studies, the CRM. Then ask only
@@ -162,13 +170,13 @@ can confirm them together.
    company: a row with only a name is matched by name alone, which misses
    trading names and Arabic or English variants.
 3. **Targeting model.** Build the ICP, DMU, Anti-ICP, trigger events and
-   intent signals from the evidence, show them to the user, and revise until
-   they approve. Write `icp.md` and mirror the criteria and signals into
-   `config.json` scoring, then run `simulate` and deal with what it finds.
-   See `references/targeting-model.md`.
-4. **Goals and team.** Monthly Hot and Warm targets, what Hot and Warm mean
-   for this business, working days and timezone, who is on the sales team and
-   how leads are split. Check the goals against reality before accepting them
+   intent signals from the evidence, and what Hot and Warm mean for this
+   business. Write `icp.md`, mirror it into `config.json`, run `simulate` and
+   fix its `findings`. Then show the user the one-page summary and revise
+   until they say yes; if the model changes after that, show the change and
+   ask again. See `references/targeting-model.md`.
+4. **Goals and team.** Monthly Hot and Warm targets, working days and
+   timezone, who is on the sales team and how leads are split. Check the goals against reality before accepting them
    (see "Credit math" in `references/tool-stack.md`); an impossible target
    produces junk. If the goal and the budget conflict, show the user the
    numbers and let them choose; until they do, record their stated goal, put
@@ -198,9 +206,12 @@ markets. Put what is still open after it as a numbered list of questions,
 most blocking first; if the list is long, say how many there are and ask the
 first five.
 
-If setup has to stop before it is finished, say which step it stopped at and
-why, give the same list of open questions, and do not hand over a scheduled
-prompt.
+If setup has to stop before it is finished, the message has four parts and
+nothing else: which step is the first unfinished one (the `next` line of
+`validate`) and why; what is already written; what a run cannot do yet, in a
+line or two (nowhere to look, where leads would land); and the numbered open
+questions, most blocking first, the first five when there are more. Leave
+out the summary of numbers, and do not hand over a scheduled prompt.
 
 ## Daily run
 

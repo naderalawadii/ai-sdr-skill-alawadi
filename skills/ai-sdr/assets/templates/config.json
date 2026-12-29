@@ -43,8 +43,8 @@
         "leadership_change": {"points": 18, "window_days": 90},
         "hiring_relevant_roles": {"points": 15, "window_days": 45},
         "expansion": {"points": 15, "window_days": 90},
-        "tech_change": {"points": 12, "window_days": 120},
-        "public_pain_statement": {"points": 12, "window_days": 60},
+        "tech_change": {"points": 13, "window_days": 120},
+        "public_pain_statement": {"points": 13, "window_days": 60},
         "tech_in_use": {"points": 8, "window_days": null}
       }
     },
@@ -72,7 +72,12 @@
   "dmu": {
     "approach_first": "",
     "deliverable_roles": ["economic_buyer", "decision_maker", "champion"],
-    "exclude_title_keywords": ["intern", "student", "trainee", "assistant", "freelance", "volunteer", "متدرب", "طالب"]
+    "exclude_title_keywords": ["intern", "student", "trainee", "assistant", "freelance", "volunteer", "متدرب", "طالب"],
+    "keep_title_phrases": ["assistant general manager", "assistant managing director", "assistant director", "assistant vice president", "مساعد المدير العام", "مساعد العضو المنتدب"]
+  },
+  "anti_icp": {
+    "hard": [],
+    "soft": []
   },
   "dedupe": {
     "max_contacts_per_account": 2,
@@ -134,9 +139,11 @@
     "task_reference": ""
   },
   "storage": {
-    "workspace_location": ""
+    "workspace_location": "",
+    "planned_location": ""
   },
   "setup": {
+    "user": {"name": "", "role": ""},
     "steps": {
       "brief": false,
       "exclusions": false,

@@ -52,6 +52,8 @@ jobs 1, 3 and 4, a verifier, web search for signals, and a CRM.
    there as available. Tools you recommend that are not connected yet go in
    `tools.recommended_not_connected`, one object each:
    `{"tool": "Hunter", "job": "email_finder", "why": "free tier covers the pilot"}`.
+   A tool that would cover several jobs is still one object, with the jobs
+   as a list: `"job": ["email_finder", "verifier"]`.
 
 If nothing is connected at all, the step is not finished: say plainly that a
 daily run has nowhere to look, give the user the two or three connections to
@@ -153,7 +155,10 @@ because the tier rules supply them:
   own site counts as unverified.
 - **Warm is about 3 to 6 a working day** from web research alone, so roughly
   60 to 130 a month. This is a planning figure, not a measurement; the pilot
-  replaces it with a real one.
+  replaces it with a real one. It assumes this assistant can search the web
+  and open pages. If it cannot (no search tool in the inventory you took
+  before step 1), the honest number today is zero Warm as well: say that,
+  and give the 60 to 130 only as what web search would add once connected.
 - With a finder's free tier, Hot is capped by the verifications that tier
   allows per month. Read the number from the tool's plan or usage call once
   it is connected.
