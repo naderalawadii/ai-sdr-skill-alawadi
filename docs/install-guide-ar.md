@@ -172,7 +172,7 @@ npx skills add naderalawadii/ai-sdr-skill-alawadi
 
 ## التحديث والحذف
 
-- **التحديث:** نزّل `ai-sdr.zip` الجديد وارفعه مكان القديم. في Claude Code: `/plugin update ai-sdr`. بياناتك في الـ Workspace مش بتتأثر.
+- **التحديث:** نزّل `ai-sdr.zip` الجديد وارفعه مكان القديم. في Claude Code: `claude plugin marketplace update ai-sdr-skill` وبعدها `claude plugin update ai-sdr@ai-sdr-skill`. بياناتك في الـ Workspace مش بتتأثر.
 - **الحذف:** امسح الـ Skill من صفحة الـ Skills. الـ Workspace بتاعك (الـ ICP والـ Ledger) بيفضل عندك.
 
 </div>

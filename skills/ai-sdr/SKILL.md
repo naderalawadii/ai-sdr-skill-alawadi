@@ -47,9 +47,12 @@ automated prospecting usually fails.
 7. **Use the user's language.** Reply in the language and register they write
    in (Arabic, including Egyptian or Gulf dialect, or English), and keep sales
    terms such as ICP, Lead and CRM in English the way they do. Record it in
-   `locale.language`: reports, and everything a rep reads (why now, opener,
-   handoff note), are written in that language, or in `locale.rep_language`
-   when the team works in a different one. File names, config keys, ids and
+   `locale.language` as a code: `en`, `ar-EG` (Egyptian) or `ar` (standard
+   Arabic, for Gulf and mixed teams); the report's fixed labels follow it.
+   Everything you write for a reader (your report notes, why now, opener,
+   handoff note) is in that language, or in `locale.rep_language` when the
+   reps work in a different one; write the dialect there in words ("Egyptian
+   Arabic", "Gulf Arabic") and follow it. File names, config keys, ids and
    the prose of `icp.md` and `company-profile.md` stay in English so scripts
    and later runs read them the same way; names, titles and search phrases
    stay in the language they are used in.
@@ -81,15 +84,18 @@ nothing can pick up where the last one stopped.
 | `exclusions.csv` | Existing clients, open deals, competitors, partners, do-not-contact |
 | `ledger.csv` | Every person delivered or scored below Warm: the memory that prevents duplicates |
 | `backlog.json` | Qualified leads held for the next run |
-| `seen.json` | Companies rejected at the shortlist, so they are not researched again tomorrow |
-| `runs.json` | Per-day counts the report is built from (targets, drops, credits) |
-| `lead-sheet.csv` | The lead store when there is no CRM: one row per delivered lead, with the handoff |
+| `seen.json` | Companies rejected at the shortlist, so they are not researched again tomorrow (appears after the first run) |
+| `runs.json` | Per-day counts the report is built from: targets, drops, credits (appears after the first run) |
+| `lead-sheet.csv` | The lead store when there is no CRM: one row per delivered lead, with the handoff. Its header row is the exact column list for a shared sheet |
 | `outcomes.csv` | What sales did with each lead, filled in at review time |
 | `reports/` | One report per run, plus `<date>.notes.md` for the sections you write |
 
 Create it with `python scripts/sdr.py init --workspace <dir>` (templates are
-in `assets/templates/`). Decide where it lives before step 1, because every
-step writes to it.
+in `assets/templates/`). Before step 1, ask the user where it should live and
+offer the options below; every step writes to it. If they have not decided,
+start in a working folder, add the open item `schedule: choose a permanent
+workspace location`, and move the folder before scheduling. `validate` warns
+when the location looks temporary.
 
 **Where it lives matters more than anything else in setup**, because many
 agents start each scheduled run on a clean machine:
@@ -111,17 +117,39 @@ repeat it in the scheduled-task prompt.
 Run these in order. Each step ends with something written to the workspace,
 and with its flag set to `true` under `setup.steps` in `config.json`, so a
 setup interrupted halfway resumes at the right place and a daily run never
-starts on a half-built workspace. Tell the user at the start that there are
-seven steps and roughly how long it takes (20 to 40 minutes of their
-attention), and say which step you are on as you go.
+starts on a half-built workspace (`shortlist` and `commit` refuse to run on
+one). Tell the user at the start that there are seven steps and roughly how
+long it takes (20 to 40 minutes of their attention), and say which step you
+are on as you go.
 
 Before step 1, take one minute to list which tools are connected in this
-session (search, data tools, CRM, scheduler). Steps 3 and 4 lean on them: a
-market count needs a search tool, and the credit maths needs balances. When a
-step needs something that is not available yet, do the rest of the step, write
-the gap as one line in `setup.open_items`, leave that step's flag `false`, and
-carry on. Come back to the open items before the pilot. Never fill a gap with
-a guess to make a step look finished.
+session (search, data tools, CRM, scheduler) and write the date in
+`tools.inventory_date`, so an empty tool list means "looked, found none".
+
+**When a flag goes true.** Each flag has one test, below. Set it as soon as
+the test is met. Anything else that is missing (an unanswered question, a
+count that needs a tool you do not have yet, a default nobody confirmed) is an
+open item: it never holds a flag. Write it in `setup.open_items` as
+`"<flag>: <what is missing and who can close it>"`, in English, and carry on.
+`validate` prints the open items every time; go through them with the user
+before the pilot, and again in each report until they are closed. Never fill
+a gap with a guess to make a step look finished.
+
+| Step | Flag | True when |
+|---|---|---|
+| 1 | `brief` | `company-profile.md` states the offer, the markets and at least one proof point, with no `TODO` left. A question the user was asked and did not answer is written `OPEN: <question>`, not left blank or guessed |
+| 2 | `exclusions` | Every client the user gave is in `exclusions.csv`, and the user was asked for open deals, competitors, partners and do-not-contact entries ("none" is an answer) |
+| 3 | `targeting_approved` | The user said yes to the targeting as shown, `config.json` scoring mirrors `icp.md`, and the findings of `simulate` were fixed or accepted by the user. A market count or example companies that need a tool not connected yet are open items |
+| 4 | `goals_and_team` | Goals, calendar, team and routing are in `config.json`, and any conflict between goal and budget was decided by the user (an undecided conflict holds this flag) |
+| 5 | `tools` | At least one company or signal source and one way to find people are connected, each tested with one real call and listed in `tools`, with a credit cap for every tool that spends credits |
+| 6 | `lead_store` | With a CRM: one test record was written and the user saw it. Without: the user confirmed that leads land in `lead-sheet.csv`, or the shared sheet they named has the same header row and one test row they saw |
+| 7 | `pilot` | One supervised run delivered leads, the user looked at them, and their corrections are applied |
+| 7 | `schedule` | The scheduled task exists (`schedule.task_reference` is filled) and `goals.start_date` is set |
+
+A default from the template that the user did not confirm (contacts per
+account, deliverable roles, rep language, the Hot and Warm wording) is an
+assumption: keep it, and list all such defaults in one open item so the user
+can confirm them together.
 
 1. **Brief and knowledge base.** Read what already exists before asking
    anything: the website, uploaded decks, case studies, the CRM. Then ask only
@@ -136,34 +164,43 @@ a guess to make a step look finished.
 3. **Targeting model.** Build the ICP, DMU, Anti-ICP, trigger events and
    intent signals from the evidence, show them to the user, and revise until
    they approve. Write `icp.md` and mirror the criteria and signals into
-   `config.json` scoring. See `references/targeting-model.md`.
+   `config.json` scoring, then run `simulate` and deal with what it finds.
+   See `references/targeting-model.md`.
 4. **Goals and team.** Monthly Hot and Warm targets, what Hot and Warm mean
    for this business, working days and timezone, who is on the sales team and
    how leads are split. Check the goals against reality before accepting them
    (see "Credit math" in `references/tool-stack.md`); an impossible target
    produces junk. If the goal and the budget conflict, show the user the
-   numbers and let them choose; until they do, record their stated goal and
-   put the conflict in `goals.note` and `setup.open_items`.
+   numbers and let them choose; until they do, record their stated goal, put
+   the conflict in `goals.note` and `setup.open_items`, and leave the flag
+   false.
 5. **Tools.** List what is already connected, map each tool to a job, name
    the gaps and recommend the smallest stack that covers them.
    See `references/tool-stack.md`.
 6. **CRM and handoff.** Agree the field mapping, how duplicates are detected,
    who owns what, and how reps are told. Prove it with one test record the
    user can see, then remove it only if the user asks. With no CRM, the lead
-   store is `lead-sheet.csv` or a shared sheet with the same columns.
+   store is `lead-sheet.csv` or a shared sheet with the same header row.
    See `references/crm-and-routing.md`.
-7. **Pilot, then schedule.** Close the open items. Run the daily pipeline once
-   for five to ten leads with the user watching, and adjust the model on their
-   reaction. Only then create the scheduled task and set `goals.start_date` to
-   the first scheduled day, so the first month's target is prorated.
-   See `references/scheduling.md`.
+7. **Pilot, then schedule.** Go through the open items with the user. Run the
+   daily pipeline once for five to ten leads with the user watching, and
+   adjust the model on their reaction. Only then create the scheduled task
+   and set `goals.start_date` to the first scheduled day, so the first
+   month's target is prorated. See `references/scheduling.md`.
 
 Finish setup with `python scripts/sdr.py validate --workspace <dir>`: fix
 every error, read every warning, and check that `ready_for_daily_run` is
-true. Then give the user a short summary: who is being targeted, the daily
-numbers, where leads land, when the run happens, what it costs in tool
-credits, and anything still open. Raise the points in
-`references/compliance.md` that apply to their markets in that summary.
+true. Then give the user a summary they can read in a minute: who is being
+targeted, the daily numbers (`typical_per_day` from `quota`), where leads
+land, when the run happens, what it costs in tool credits, and the one or two
+compliance points from `references/compliance.md` that apply to their
+markets. Put what is still open after it as a numbered list of questions,
+most blocking first; if the list is long, say how many there are and ask the
+first five.
+
+If setup has to stop before it is finished, say which step it stopped at and
+why, give the same list of open questions, and do not hand over a scheduled
+prompt.
 
 ## Daily run
 
@@ -181,13 +218,15 @@ full procedure and the failure handling. The shape is:
    or recently rejected, failed must-haves and anything that cannot reach
    Warm, and ranks the rest so credits go to the best.
 5. **Find people**: the deliverable DMU roles from `icp.md` at each
-   shortlisted company. Run `pipeline` on the names before paying for anyone,
-   so people on the exclusion list or already delivered cost nothing.
+   shortlisted company. Run `precheck` on the names before paying for anyone:
+   it says who is worth a credit, in which order, and who must not be
+   revealed.
 6. **Enrich and verify** contact details through the tool waterfall.
 7. **Score and tier** with `pipeline`: Hot, Warm, Nurture or dropped, with an
    owner and a task date on every delivered lead.
-8. **Write the handoff** on each delivered lead: `why_now` (with the source),
-   `opener`, and `handoff_note` saying who the person is in the deal.
+8. **Write the handoff** on each delivered lead: `why_now` (the event, its
+   date and why it matters for the offer), `opener`, and `handoff_note`
+   saying who the person is in the deal.
 9. **Audit** with `audit`: it rejects leads with missing evidence, invented-
    looking data or a tier the record does not support. Fix or remove them.
 10. **Deliver** to the CRM (or let `commit` write the lead sheet), then
@@ -213,13 +252,29 @@ needs only Python 3.8+, no packages.
 python scripts/sdr.py init      -w <workspace>
 python scripts/sdr.py validate  -w <workspace>
 python scripts/sdr.py quota     -w <workspace>
+python scripts/sdr.py simulate  -w <workspace>
 python scripts/sdr.py shortlist -w <workspace> --in raw.json --limit N --out shortlist.json
+python scripts/sdr.py precheck  -w <workspace> --in people.json
 python scripts/sdr.py pipeline  -w <workspace> --in enriched.json --out result.json
 python scripts/sdr.py audit     -w <workspace> --in result.json
 python scripts/sdr.py commit    -w <workspace> --in result.json
 python scripts/sdr.py report    -w <workspace>
 python scripts/sdr.py stats     -w <workspace> --days 30
 ```
+
+- Every command except `init` and `validate` takes `--date YYYY-MM-DD` to run
+  for a day other than today (today is computed in `locale.timezone`). When a
+  scheduled prompt names a date, pass it to all of them.
+- `pipeline --ignore-quota` delivers everything that qualifies whatever
+  today's target is, and `pipeline --no-backlog` leaves held leads out; both
+  are for trying things in setup.
+- `validate`, `quota`, `simulate`, `precheck`, `audit` and `stats` only read.
+  `shortlist` writes `seen.json` and `runs.json`; `pipeline` writes
+  `backlog.json`; `commit` writes the ledger and the lead sheet. `shortlist`
+  and `commit` refuse to run until setup steps 1 to 6 are done.
+- If a command prints `error: unexpected ...`, that is a fault in the script
+  or a damaged file, not something to work around by editing workspace files
+  by hand. Run `validate`; if it finds nothing, stop and report the line.
 
 The candidate record the scripts expect, and the scoring rules they apply,
 are in `references/scoring.md`. Use the scripts rather than scoring by feel:

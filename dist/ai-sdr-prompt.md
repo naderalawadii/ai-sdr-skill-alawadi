@@ -68,9 +68,12 @@ automated prospecting usually fails.
 7. **Use the user's language.** Reply in the language and register they write
    in (Arabic, including Egyptian or Gulf dialect, or English), and keep sales
    terms such as ICP, Lead and CRM in English the way they do. Record it in
-   `locale.language`: reports, and everything a rep reads (why now, opener,
-   handoff note), are written in that language, or in `locale.rep_language`
-   when the team works in a different one. File names, config keys, ids and
+   `locale.language` as a code: `en`, `ar-EG` (Egyptian) or `ar` (standard
+   Arabic, for Gulf and mixed teams); the report's fixed labels follow it.
+   Everything you write for a reader (your report notes, why now, opener,
+   handoff note) is in that language, or in `locale.rep_language` when the
+   reps work in a different one; write the dialect there in words ("Egyptian
+   Arabic", "Gulf Arabic") and follow it. File names, config keys, ids and
    the prose of `icp.md` and `company-profile.md` stay in English so scripts
    and later runs read them the same way; names, titles and search phrases
    stay in the language they are used in.
@@ -102,15 +105,18 @@ nothing can pick up where the last one stopped.
 | `exclusions.csv` | Existing clients, open deals, competitors, partners, do-not-contact |
 | `ledger.csv` | Every person delivered or scored below Warm: the memory that prevents duplicates |
 | `backlog.json` | Qualified leads held for the next run |
-| `seen.json` | Companies rejected at the shortlist, so they are not researched again tomorrow |
-| `runs.json` | Per-day counts the report is built from (targets, drops, credits) |
-| `lead-sheet.csv` | The lead store when there is no CRM: one row per delivered lead, with the handoff |
+| `seen.json` | Companies rejected at the shortlist, so they are not researched again tomorrow (appears after the first run) |
+| `runs.json` | Per-day counts the report is built from: targets, drops, credits (appears after the first run) |
+| `lead-sheet.csv` | The lead store when there is no CRM: one row per delivered lead, with the handoff. Its header row is the exact column list for a shared sheet |
 | `outcomes.csv` | What sales did with each lead, filled in at review time |
 | `reports/` | One report per run, plus `<date>.notes.md` for the sections you write |
 
 Create it with `python scripts/sdr.py init --workspace <dir>` (templates are
-in `assets/templates/`). Decide where it lives before step 1, because every
-step writes to it.
+in `assets/templates/`). Before step 1, ask the user where it should live and
+offer the options below; every step writes to it. If they have not decided,
+start in a working folder, add the open item `schedule: choose a permanent
+workspace location`, and move the folder before scheduling. `validate` warns
+when the location looks temporary.
 
 **Where it lives matters more than anything else in setup**, because many
 agents start each scheduled run on a clean machine:
@@ -132,17 +138,39 @@ repeat it in the scheduled-task prompt.
 Run these in order. Each step ends with something written to the workspace,
 and with its flag set to `true` under `setup.steps` in `config.json`, so a
 setup interrupted halfway resumes at the right place and a daily run never
-starts on a half-built workspace. Tell the user at the start that there are
-seven steps and roughly how long it takes (20 to 40 minutes of their
-attention), and say which step you are on as you go.
+starts on a half-built workspace (`shortlist` and `commit` refuse to run on
+one). Tell the user at the start that there are seven steps and roughly how
+long it takes (20 to 40 minutes of their attention), and say which step you
+are on as you go.
 
 Before step 1, take one minute to list which tools are connected in this
-session (search, data tools, CRM, scheduler). Steps 3 and 4 lean on them: a
-market count needs a search tool, and the credit maths needs balances. When a
-step needs something that is not available yet, do the rest of the step, write
-the gap as one line in `setup.open_items`, leave that step's flag `false`, and
-carry on. Come back to the open items before the pilot. Never fill a gap with
-a guess to make a step look finished.
+session (search, data tools, CRM, scheduler) and write the date in
+`tools.inventory_date`, so an empty tool list means "looked, found none".
+
+**When a flag goes true.** Each flag has one test, below. Set it as soon as
+the test is met. Anything else that is missing (an unanswered question, a
+count that needs a tool you do not have yet, a default nobody confirmed) is an
+open item: it never holds a flag. Write it in `setup.open_items` as
+`"<flag>: <what is missing and who can close it>"`, in English, and carry on.
+`validate` prints the open items every time; go through them with the user
+before the pilot, and again in each report until they are closed. Never fill
+a gap with a guess to make a step look finished.
+
+| Step | Flag | True when |
+|---|---|---|
+| 1 | `brief` | `company-profile.md` states the offer, the markets and at least one proof point, with no `TODO` left. A question the user was asked and did not answer is written `OPEN: <question>`, not left blank or guessed |
+| 2 | `exclusions` | Every client the user gave is in `exclusions.csv`, and the user was asked for open deals, competitors, partners and do-not-contact entries ("none" is an answer) |
+| 3 | `targeting_approved` | The user said yes to the targeting as shown, `config.json` scoring mirrors `icp.md`, and the findings of `simulate` were fixed or accepted by the user. A market count or example companies that need a tool not connected yet are open items |
+| 4 | `goals_and_team` | Goals, calendar, team and routing are in `config.json`, and any conflict between goal and budget was decided by the user (an undecided conflict holds this flag) |
+| 5 | `tools` | At least one company or signal source and one way to find people are connected, each tested with one real call and listed in `tools`, with a credit cap for every tool that spends credits |
+| 6 | `lead_store` | With a CRM: one test record was written and the user saw it. Without: the user confirmed that leads land in `lead-sheet.csv`, or the shared sheet they named has the same header row and one test row they saw |
+| 7 | `pilot` | One supervised run delivered leads, the user looked at them, and their corrections are applied |
+| 7 | `schedule` | The scheduled task exists (`schedule.task_reference` is filled) and `goals.start_date` is set |
+
+A default from the template that the user did not confirm (contacts per
+account, deliverable roles, rep language, the Hot and Warm wording) is an
+assumption: keep it, and list all such defaults in one open item so the user
+can confirm them together.
 
 1. **Brief and knowledge base.** Read what already exists before asking
    anything: the website, uploaded decks, case studies, the CRM. Then ask only
@@ -157,34 +185,43 @@ a guess to make a step look finished.
 3. **Targeting model.** Build the ICP, DMU, Anti-ICP, trigger events and
    intent signals from the evidence, show them to the user, and revise until
    they approve. Write `icp.md` and mirror the criteria and signals into
-   `config.json` scoring. See `references/targeting-model.md`.
+   `config.json` scoring, then run `simulate` and deal with what it finds.
+   See `references/targeting-model.md`.
 4. **Goals and team.** Monthly Hot and Warm targets, what Hot and Warm mean
    for this business, working days and timezone, who is on the sales team and
    how leads are split. Check the goals against reality before accepting them
    (see "Credit math" in `references/tool-stack.md`); an impossible target
    produces junk. If the goal and the budget conflict, show the user the
-   numbers and let them choose; until they do, record their stated goal and
-   put the conflict in `goals.note` and `setup.open_items`.
+   numbers and let them choose; until they do, record their stated goal, put
+   the conflict in `goals.note` and `setup.open_items`, and leave the flag
+   false.
 5. **Tools.** List what is already connected, map each tool to a job, name
    the gaps and recommend the smallest stack that covers them.
    See `references/tool-stack.md`.
 6. **CRM and handoff.** Agree the field mapping, how duplicates are detected,
    who owns what, and how reps are told. Prove it with one test record the
    user can see, then remove it only if the user asks. With no CRM, the lead
-   store is `lead-sheet.csv` or a shared sheet with the same columns.
+   store is `lead-sheet.csv` or a shared sheet with the same header row.
    See `references/crm-and-routing.md`.
-7. **Pilot, then schedule.** Close the open items. Run the daily pipeline once
-   for five to ten leads with the user watching, and adjust the model on their
-   reaction. Only then create the scheduled task and set `goals.start_date` to
-   the first scheduled day, so the first month's target is prorated.
-   See `references/scheduling.md`.
+7. **Pilot, then schedule.** Go through the open items with the user. Run the
+   daily pipeline once for five to ten leads with the user watching, and
+   adjust the model on their reaction. Only then create the scheduled task
+   and set `goals.start_date` to the first scheduled day, so the first
+   month's target is prorated. See `references/scheduling.md`.
 
 Finish setup with `python scripts/sdr.py validate --workspace <dir>`: fix
 every error, read every warning, and check that `ready_for_daily_run` is
-true. Then give the user a short summary: who is being targeted, the daily
-numbers, where leads land, when the run happens, what it costs in tool
-credits, and anything still open. Raise the points in
-`references/compliance.md` that apply to their markets in that summary.
+true. Then give the user a summary they can read in a minute: who is being
+targeted, the daily numbers (`typical_per_day` from `quota`), where leads
+land, when the run happens, what it costs in tool credits, and the one or two
+compliance points from `references/compliance.md` that apply to their
+markets. Put what is still open after it as a numbered list of questions,
+most blocking first; if the list is long, say how many there are and ask the
+first five.
+
+If setup has to stop before it is finished, say which step it stopped at and
+why, give the same list of open questions, and do not hand over a scheduled
+prompt.
 
 ## Daily run
 
@@ -202,13 +239,15 @@ full procedure and the failure handling. The shape is:
    or recently rejected, failed must-haves and anything that cannot reach
    Warm, and ranks the rest so credits go to the best.
 5. **Find people**: the deliverable DMU roles from `icp.md` at each
-   shortlisted company. Run `pipeline` on the names before paying for anyone,
-   so people on the exclusion list or already delivered cost nothing.
+   shortlisted company. Run `precheck` on the names before paying for anyone:
+   it says who is worth a credit, in which order, and who must not be
+   revealed.
 6. **Enrich and verify** contact details through the tool waterfall.
 7. **Score and tier** with `pipeline`: Hot, Warm, Nurture or dropped, with an
    owner and a task date on every delivered lead.
-8. **Write the handoff** on each delivered lead: `why_now` (with the source),
-   `opener`, and `handoff_note` saying who the person is in the deal.
+8. **Write the handoff** on each delivered lead: `why_now` (the event, its
+   date and why it matters for the offer), `opener`, and `handoff_note`
+   saying who the person is in the deal.
 9. **Audit** with `audit`: it rejects leads with missing evidence, invented-
    looking data or a tier the record does not support. Fix or remove them.
 10. **Deliver** to the CRM (or let `commit` write the lead sheet), then
@@ -234,13 +273,29 @@ needs only Python 3.8+, no packages.
 python scripts/sdr.py init      -w <workspace>
 python scripts/sdr.py validate  -w <workspace>
 python scripts/sdr.py quota     -w <workspace>
+python scripts/sdr.py simulate  -w <workspace>
 python scripts/sdr.py shortlist -w <workspace> --in raw.json --limit N --out shortlist.json
+python scripts/sdr.py precheck  -w <workspace> --in people.json
 python scripts/sdr.py pipeline  -w <workspace> --in enriched.json --out result.json
 python scripts/sdr.py audit     -w <workspace> --in result.json
 python scripts/sdr.py commit    -w <workspace> --in result.json
 python scripts/sdr.py report    -w <workspace>
 python scripts/sdr.py stats     -w <workspace> --days 30
 ```
+
+- Every command except `init` and `validate` takes `--date YYYY-MM-DD` to run
+  for a day other than today (today is computed in `locale.timezone`). When a
+  scheduled prompt names a date, pass it to all of them.
+- `pipeline --ignore-quota` delivers everything that qualifies whatever
+  today's target is, and `pipeline --no-backlog` leaves held leads out; both
+  are for trying things in setup.
+- `validate`, `quota`, `simulate`, `precheck`, `audit` and `stats` only read.
+  `shortlist` writes `seen.json` and `runs.json`; `pipeline` writes
+  `backlog.json`; `commit` writes the ledger and the lead sheet. `shortlist`
+  and `commit` refuse to run until setup steps 1 to 6 are done.
+- If a command prints `error: unexpected ...`, that is a fault in the script
+  or a damaged file, not something to work around by editing workspace files
+  by hand. Run `validate`; if it finds nothing, stop and report the line.
 
 The candidate record the scripts expect, and the scoring rules they apply,
 are in `references/scoring.md`. Use the scripts rather than scoring by feel:
@@ -306,6 +361,14 @@ rather correct a draft than answer a questionnaire.
   lost if the conversation ends.
 - **Mark assumptions.** Anything inferred rather than confirmed is written
   with "(assumed)" so it can be found and checked later.
+- **Mark what was asked and not answered.** Write `OPEN: <the question>` in
+  its place and add it to `setup.open_items`. Do not write "not provided" or
+  leave it blank: `validate` counts `OPEN:` markers so nothing is forgotten.
+  The lists below are what to try to learn; only the items named in the flag
+  table in `SKILL.md` hold a step back.
+- **Know who you are talking to.** Early on, get the user's name, role and
+  the email the daily report should go to. Their name goes on the approval
+  line in `icp.md`; the email goes in `notifications.recipients`.
 
 ## Step 1: brief and knowledge base
 
@@ -402,8 +465,8 @@ partly a test of that hypothesis.
   only), do not quietly change either. Show the arithmetic and the four
   options from "Credit math", let the user choose, and until they do keep
   their number in `goals.monthly` with the conflict written in `goals.note`.
-  As a guide, a free-only stack supports roughly three to six well-evidenced
-  leads a working day, most of them Warm.
+  "Credit math" gives planning figures to use when no tool is connected yet,
+  so the choice always has numbers on both sides.
 
 **What Hot and Warm mean here.** Offer the defaults and let them edit:
 - Hot: strong ICP fit, a fresh trigger or intent signal with a source, and a
@@ -422,7 +485,9 @@ wording: see "Check the thresholds against the weights" in `scoring.md`.
   Monday to Friday elsewhere), public holidays or shutdown weeks. Holidays go
   in `locale.holidays` as `YYYY-MM-DD` dates; ask the user for them or look
   them up, do not list them from memory. One list covers the whole team, so
-  with reps in two countries include only the days nobody works.
+  with reps in two countries include only the days nobody works. An empty
+  list is allowed: the run then works every working day, and the user can add
+  dates at any time.
 - What time the team starts, so the run finishes before they do.
 
 **Team and routing**
@@ -430,7 +495,12 @@ wording: see "Check the thresholds against the weights" in `scoring.md`.
 - How to split: evenly, weighted (a senior rep takes double), or by segment
   (country, industry, or "only hot leads go to X").
 - Any daily cap per rep.
-- Who gets a lead nobody matches (`routing.fallback_owner`).
+- Who gets a lead nobody matches (`routing.fallback_owner`): write the name
+  exactly as it appears in `team[].name`, in whatever script that is.
+- With reps split by country: which country decides when a company sits in
+  one and its news is about another. `routing.route_by` is
+  `contact_country` (the default: where the person sits, or the head office
+  when that is unknown) or `trigger_country`.
 - How reps should be told: CRM task only, a Slack or Teams message, an email
   digest. And whether messages are sent automatically or left as drafts
   (`notifications.mode`); default to drafts until the user says otherwise.
@@ -438,12 +508,14 @@ wording: see "Check the thresholds against the weights" in `scoring.md`.
   "email"); `notifications.recipients` is who gets the daily report, normally
   the manager. Reps get their own digest at `team[].email`. If addresses are
   missing, add an open item rather than leaving it silent.
-- Which language reps want their leads in (`locale.rep_language`), if it
-  differs from the user's.
+- Which language and dialect reps want their leads in
+  (`locale.rep_language`, in words: "Egyptian Arabic", "English"). One value
+  covers the team; if reps differ, use the one the manager chooses and add
+  the others as an open item.
 - Which DMU roles are worth a rep's time (`dmu.deliverable_roles`) and how
   many contacts per company (`dedupe.max_contacts_per_account`, default 2).
-- Whose name goes on the ICP approval line in `icp.md`: the person who says
-  yes to it in this conversation.
+- Which markets count as "in territory" (`markets.countries`), so a lead
+  whose country is outside them is questioned at audit.
 
 If there is no sales team and the user is the only seller, list them as the
 single owner. The routing still works.
@@ -456,6 +528,10 @@ single owner. The routing still works.
   founder's own background as proof.
 - **No CRM:** offer a spreadsheet or a Notion database as the lead store; see
   `crm-and-routing.md`.
+- **Hard or soft exclusion not stated:** when the user lists a kind of
+  customer among their bad ones without saying how bad, make it a hard
+  exclusion if they said they lose money or cannot serve them, soft if they
+  only said deals are slow or small. Mark it "(assumed)" and ask.
 - **No budget for data tools:** build the stack from free tiers and web
   research, and size the goals to match. Be clear about the volume this
   supports.
@@ -519,7 +595,10 @@ For each, decide **must have** or **nice to have**. Keep must-haves to three
 or four; every extra one shrinks the reachable market sharply. Then check the
 market is large enough for the goals: run the firmographic filters in a
 company search tool and note the count in `icp.md`. As a rule of thumb the
-reachable pool should be at least ten times the annual lead goal.
+pool of companies should be at least ten times the number of companies a
+year of goals will use up (annual lead goal divided by contacts per account).
+With no search tool connected yet, skip the count and add the open item
+`targeting_approved: market count once a company search tool is connected`.
 
 Rank segments. If two kinds of customer buy for different reasons, they are
 two segments with their own triggers and message, and the daily run should
@@ -556,14 +635,19 @@ Practical points:
 - **Decide who to approach first**, and mark exactly one role "approach
   first" in `icp.md`: the champion when the pain is felt below the budget
   holder and the sale needs an internal push, the economic buyer when the
-  company is small or the purchase is the buyer's own call. A daily run looks
-  for that role first and the economic buyer second.
+  company is small or the purchase is the buyer's own call. Put the same role
+  in `dmu.approach_first`. A daily run looks for that role first and the
+  economic buyer second, and when a company has more qualified people than
+  `dedupe.max_contacts_per_account`, that order decides who is kept.
 - **Decide contacts per account.** Default two. Set
   `dedupe.max_contacts_per_account` and write the same number in `icp.md`.
 - **Decide which roles are leads at all** (`dmu.deliverable_roles`). People in
   the other roles are not delivered; they are context for the note.
 - **One role per person.** When someone is both champion and decision maker,
-  record the more senior role.
+  record the more senior role: economic buyer, then decision maker, then
+  champion. When the user names only who signs and who pushes, the signer is
+  the economic buyer, the pusher is the champion, and the decision-maker row
+  says "same person as the economic buyer" until the user says otherwise.
 - The roles listed under `scoring.tiers.hot.roles` are the only ones that can
   make a lead Hot.
 
@@ -643,15 +727,24 @@ The model has to be mirrored into scoring, with matching ids:
   are context for the note, not leads. The number of contacts per company
   goes in `dedupe.max_contacts_per_account`; write the same number in
   `icp.md`.
-- Remove from `scoring.timing.signals` any signal that no connected tool can
-  observe (the template ships `inbound_interest` and `website_visit`, which
-  need first-party data). List them in `icp.md` as "not active yet" so they
-  can be switched on when the tool is connected.
+- Keep in `scoring.timing.signals` only the signals something can observe.
+  Web search counts: news, careers pages and company sites cover funding,
+  expansion, leadership changes, hiring and public statements, so those stay
+  even before any tool is connected. Remove the ones that need data nobody
+  has: the template ships `inbound_interest` and `website_visit`, which need
+  first-party data, and technology signals need a technographic tool. List
+  what you removed in `icp.md` as "not active yet", and revisit the list
+  after step 5.
 - Give every hard Anti-ICP rule a short name in `icp.md` (for example
   `ride_hailing_platform`); that name is what goes in a candidate's
   `anti_icp` list. Use an `anti_icp` name for "never, whatever else is true",
   and a must-have criterion for "required, and may be unknown at first". Do
-  not encode the same rule both ways.
+  not encode the same rule both ways: when a hard rule is held as a must-have
+  ("under 50 employees" as `company_size`), write `must_have:<criterion id>`
+  in its Rule name column.
+- The title keywords on the "Title keywords to exclude" line of `icp.md` and
+  the list in `dmu.exclude_title_keywords` must be the same words; `validate`
+  compares them.
 - `validate` warns when an id scored in `config.json` is not explained in
   `icp.md`. Keep the two in step.
 - Then set `"_template": false` and run `validate`.
@@ -676,8 +769,15 @@ file:
 7. Two or three real example companies that match, as a sanity check. Run the
    exclusion check on them first.
 
-Ask what looks wrong rather than whether it looks right. Revise, record the
-approval date in `icp.md`, and move on.
+Items 6 and 7 need a search tool. If none is connected yet, say so, present
+the rest, and add them as open items; they do not hold up the approval.
+
+Ask what looks wrong rather than whether it looks right. Revise, and when the
+user says yes, record their name and the date on the approval line in
+`icp.md` and set `targeting_approved`. Approval is the user's yes to what
+they were shown; a later session must not ask for it again unless the model
+changes. Then mirror the model into `config.json` and run `simulate` (see
+"Check the thresholds against the weights" in `scoring.md`).
 
 ## Worked example
 
@@ -760,7 +860,8 @@ jobs 1, 3 and 4, a verifier, web search for signals, and a CRM.
    try them, and caps into `budget`. Only tools that passed the test call in
    item 2 go in the job lists, because a daily run treats everything listed
    there as available. Tools you recommend that are not connected yet go in
-   `tools.recommended_not_connected`, each with the job it would cover.
+   `tools.recommended_not_connected`, one object each:
+   `{"tool": "Hunter", "job": "email_finder", "why": "free tier covers the pilot"}`.
 
 If nothing is connected at all, the step is not finished: say plainly that a
 daily run has nowhere to look, give the user the two or three connections to
@@ -851,9 +952,25 @@ credits needed per month      ≈ leads × contacts × credits per reveal
 
 Take credits per reveal and the available balance from the tool's own usage
 or pricing call, never from memory, and record the figures in
-`budget.credits_per_reveal` and `budget.notes`. If no tool is connected yet,
-do the sum with "unknown" in those places, show the user which numbers are
-missing, and add an open item to finish it once the tools are in.
+`budget.credits_per_reveal` (an object keyed by tool name, `{}` while no
+tool is connected) and `budget.notes`.
+
+**When no finder or verifier is connected yet**, the sum still has numbers,
+because the tier rules supply them:
+
+- **Hot is 0.** A Hot lead needs a verified email or a direct phone, and
+  nothing connected can verify one. A named email published on a company's
+  own site counts as unverified.
+- **Warm is about 3 to 6 a working day** from web research alone, so roughly
+  60 to 130 a month. This is a planning figure, not a measurement; the pilot
+  replaces it with a real one.
+- With a finder's free tier, Hot is capped by the verifications that tier
+  allows per month. Read the number from the tool's plan or usage call once
+  it is connected.
+
+Say exactly that to the user ("with nothing connected, the honest number is
+zero Hot and about N Warm a month"), show the four options below with those
+numbers, and add an open item to redo the sum once the tools are in.
 
 Compare with the credits available across the connected tools. If the need is
 larger, there are only four honest options, and the user picks:
@@ -877,11 +994,16 @@ cannot drain the month.
   `sdr.py shortlist`, never for the raw search results.
 - Reveal email before phone unless the user's motion is call-first; phone
   credits usually cost more.
-- Reveal in shortlist order and stop when the people with a verified route
-  number about a third more than today's targets. Extra qualified leads go to
-  the backlog; extra credits are wasted.
-- Never pay for someone `pipeline` would drop: run the names through it first
-  (see "Check before you pay" in `daily-run.md`).
+- Never pay for someone the pipeline would drop: run the names through
+  `precheck` first (see "Check before you pay" in `daily-run.md`) and reveal
+  in the order it gives. Pay for everyone whose tier a lookup could change;
+  pay for people whose tier would not change only while today's cap allows,
+  because for them a lookup only adds a contact route.
+- Stop when the people with a verified route number about a third more than
+  today's targets, or the list runs out, whichever comes first. Extra
+  qualified leads go to the backlog; extra credits are wasted.
+- A lookup the tool charged for counts as spent even when it found nothing.
+  If the tool charges only for results, count only those.
 - If a tool errors or rate-limits, wait once and retry once, then move to the
   next tool in the list. Do not loop.
 - Report credits used per tool at the end of every run.
@@ -995,7 +1117,9 @@ The CRM belongs to the sales team. Treat it carefully.
 ## The handoff note
 
 Reps decide in a few seconds whether a lead is worth their time. Give them
-the reason first. Write the note in the language the team works in.
+the reason first. Write the note, including these labels, in
+`locale.rep_language` (or `locale.language` when that is empty); keep names,
+titles and sales terms as the team uses them.
 
 ```
 Why this company: <fit in one line, citing the ICP match>
@@ -1010,6 +1134,11 @@ Score: <n> (fit <a> / timing <b> / reach <c>) | Found via: <sources>
 A good opener refers to the specific event and connects it to a result the
 user has delivered for a similar client. It is a suggestion for a human to
 edit, not a message to send.
+
+The note is also where warnings go, in plain words, because it is the one
+thing every rep reads: someone else at the company asked not to be contacted,
+the contact could not be confirmed as the person in the news, a phone number
+may be a switchboard, an email could not be found and by which tool.
 
 ## Routing
 
@@ -1039,8 +1168,8 @@ running both produces surprises.
 
 Per `notifications` in `config.json`:
 
-- `mode: "draft"` (default): prepare the message and leave it as a draft or
-  include it in the report for the manager to forward.
+- `mode: "draft"` (default): prepare the message and leave it as a draft, or
+  let the report carry it for the manager to forward.
 - `mode: "send"`: post it to the channel or send it. Use this only after the
   user has explicitly chosen it in setup, and only to internal recipients
   listed in `notifications.recipients`.
@@ -1057,6 +1186,12 @@ WARM
 ...
 ```
 
+The report already contains each rep's digest: its "Leads by owner" part has
+one section per rep, Hot first, with the contact route, why now, opener, the
+full handoff note, the task date and anything to check. When the channel is
+"report file only" or drafts, that section is the digest; do not write a
+second file. When messages are sent, send each rep their own section.
+
 Never include prospects as recipients of anything.
 
 ## No CRM
@@ -1065,13 +1200,23 @@ Leave `crm.system` empty. `commit` then writes every delivered lead to
 `lead-sheet.csv` in the workspace: date, tier, score, owner, task date,
 company, person, contact details, why now, source, opener, the full handoff
 note, and three columns the team fills in (`status`, `rep_notes`,
-`outcome`). The lead's `crm_status` is `no_crm`.
+`outcome`). The lead's `crm_status` is `no_crm`. `init` creates the file with
+its header row, which is the exact column list.
 
 - If the team wants a shared sheet (Google Sheets, Excel online, Airtable),
-  create it once in setup with the same columns, record its link in
-  `crm.location`, name the connector in `tools.crm`, and append each day's
-  new rows there after `commit`. One tab or view per rep filtered by owner
-  works well. Prove it in setup with one test row, as with a CRM.
+  create it once in setup with the header row copied from `lead-sheet.csv`,
+  record its link in `crm.location`, name the connector in `tools.crm`, and
+  append each day's new rows there after `commit`. One tab or view per rep
+  filtered by owner works well. Prove it in setup the way a CRM is proved:
+  add one row with the company "TEST - delete me", show the user, and remove
+  it when they have seen it.
+- With no shared sheet, the proof is simpler: show the user the header of
+  `lead-sheet.csv`, tell them where the file is, and get their yes that this
+  is where leads should land. The pilot fills it with real rows.
+- If the user wants a shared sheet but its connector is not connected yet,
+  leads land in `lead-sheet.csv` meanwhile: say so, add the open item
+  `lead_store: connect <sheet> and copy the rows across`, and set the flag
+  once the user agrees to start that way.
 - `team[].crm_owner_id` stays empty; the owner is the rep's name.
 - There are no CRM tasks, so the follow-up date is the `task_due` column and
   appears in each rep's digest.
@@ -1111,6 +1256,9 @@ Setup step 7. Do this only after a pilot run the user was happy with.
 - After it is live
 
 ## The pilot
+
+Setup steps 1 to 6 must be done first: `shortlist` and `commit` refuse to
+run otherwise, and `validate` says which step is open.
 
 Run the whole daily procedure once, interactively, for five to ten leads
 (`pipeline --ignore-quota` is useful here). Show the user the leads before
@@ -1175,7 +1323,9 @@ Send the report to: <channel or address>
 ```
 
 Do not hand over or schedule this prompt until `validate` reports
-`ready_for_daily_run: true`.
+`ready_for_daily_run: true`. This comes before everything in "Creating the
+schedule": on a workspace that is not ready, give the user the list of open
+items instead of a prompt.
 
 If the skill is not installed where the schedule runs, add the location of
 its files (for example the repository URL) so the run can read `SKILL.md`
@@ -1202,12 +1352,21 @@ Monday to Friday it is `30 7 * * 1-5`.
 
 Record in `config.json` `schedule`: the time, the cron expression, the
 platform, and the task's id or name so it can be found, paused or changed
-later. Set `goals.start_date` to the first scheduled day, then set
+later. `schedule.time` and `schedule.cron` hold the plan and may be filled
+before anything is scheduled; `schedule.task_reference` is filled only when
+the task really exists, and an empty one means "not scheduled yet". Set
+`goals.start_date` to the first scheduled day, then set
 `setup.steps.schedule` to true.
 
-If the assistant cannot schedule anything in the current environment, say so
-plainly, give the user the filled-in prompt, and explain the one-click
-alternative: opening a chat each morning and sending "run today's leads".
+To tell the user the daily numbers before a start date exists, run
+`quota --date <a working day early next month>` and read `typical_per_day`;
+today's `target_today` describes a month already under way.
+
+If the workspace is ready but the assistant cannot schedule anything in the
+current environment, say so plainly, give the user the filled-in prompt, and
+explain the one-click alternative: opening a chat each morning and sending
+"run today's leads". Leave `setup.steps.schedule` false and write the plan as
+an open item.
 
 ## After it is live
 
@@ -1251,6 +1410,9 @@ first; this file tells you how to use them.
   `shortlist.json`, `enriched.json`, `result.json`). They are disposable: the
   scripts copy everything worth keeping into the workspace (`ledger.csv`,
   `backlog.json`, `seen.json`, `runs.json`, the report).
+- **Use the date you were given.** When the scheduled prompt names a date,
+  pass `--date YYYY-MM-DD` to every command below except `validate`.
+  Otherwise the scripts use today in `locale.timezone`.
 - **Do not edit `icp.md`, `config.json` scoring or `exclusions.csv` on your
   own in an unattended run**, with one exception: add a company you discover
   to be a customer or an open deal to `exclusions.csv`. Everything else is a
@@ -1266,11 +1428,15 @@ python scripts/sdr.py quota    -w <workspace>
 ```
 
 - `validate` errors, or `ready_for_daily_run: false`: stop and report them.
+  Warnings do not stop the run; copy any that are new into "Needs your
+  attention". A mismatch between `icp.md` and `config.json` is reported
+  there too: follow `config.json` today.
 - Not a working day, or `target_today_total` is 0: write a one-line report and
   stop. Spend nothing.
 - Otherwise note `target_today` for hot and warm, and `candidates_to_source`.
 - Read `icp.md` fully. If it has search recipes (section 8) and a change log
-  (section 9), use them; if it has none yet, start from
+  (section 9), use them. If it has none yet: with data tools, build the
+  queries from the ICP filters in section 2; with web search, start from
   `search-recipes.md`. Skim the last two reports, if any exist, for problems
   still open.
 
@@ -1283,13 +1449,19 @@ reaches `budget.daily_credit_caps`. If neither is set, work to a cap of three
 reveals per lead still owed today, and say in the report that no budget is
 configured.
 
-Keep a running count of credits spent per tool. Before `commit`, add it to
-`result.json` so it lands in the report and in `runs.json`:
+Keep a running count of credits spent per tool. Before `commit`, add it at
+the top level of `result.json` so it lands in the report and in `runs.json`:
 
 ```json
-"credits_used": {"hunter": 5},
-"balances":     {"hunter": 35}
+"credits_used": {"email_finder": 5},
+"balances":     {"email_finder": 35}
 ```
+
+Use the same keys as `budget.daily_credit_caps` (a tool name or a job name,
+whichever the config uses), so spend can be read against its cap.
+`credits_used` is the total for the whole day so far, not the amount since
+the last commit. Count every lookup the tool charged for, including the ones
+that found nothing.
 
 ### 3. Source companies
 
@@ -1315,19 +1487,30 @@ format from `scoring.md`.
 
 **Setting `fit`.** For each ICP criterion set `true`, `false`, or leave it out
 if unknown. `true` needs something you read in this run: a page, or a field a
-data tool returned. An adjacent label counts only if the definition in
-`icp.md` covers it ("pharmaceutical cold-chain distribution" against "cold
-chain logistics": yes if the ICP names the activity, unknown if it names only
-the label). When in doubt leave it out; an unknown must-have still allows
-Warm, and the flag tells the rep what to check.
+data tool returned. An undated fact is fine here ("4 dispatcher openings"
+with no date supports a hiring criterion) even though it cannot be a signal.
+`false` needs the same: a tool that looked and answered "none" or "0"
+confirms it; an empty or missing field does not, and stays unknown.
+
+When the tool's label is not the ICP's wording, ask whether the company does
+the thing the criterion describes, not whether the words match:
+"Pharmaceutical distribution (cold chain)" meets a criterion that says "runs
+cold-chain logistics", because the label states the activity. "Food
+distribution" does not, because cold chain is a guess. If you would have to
+guess, leave it unknown: an unknown must-have still allows Warm, and the
+flag tells the rep what to check.
 
 **Setting `signals`.** A signal needs a type from `config.json`, a date and a
-source. The source is the URL of the page you read. When the evidence is a
-field returned by a data tool rather than a page (a job-count, a funding
-record, a job-change date), write `"source_url": "tool:<tool name>"` and put
-the tool's own date in `date`; if the tool gives no date, the signal cannot be
-dated and goes in the note instead. Rumours and posts with no link do not go
-in `signals` at all; mention them in the handoff note as unverified.
+source.
+
+| What you have | `source_url` | `date` |
+|---|---|---|
+| A page you opened and read | the page's URL | the date of the event; the publication date when the page does not give one |
+| A search or news tool's result (headline, link, date) that you could not or did not open | the link | the result's publication date. It counts only if the headline itself states the event about this company; say "reported on <date>" in `why_now`, not "happened on" |
+| A field from a data tool (a job count, a funding record, a job-change date) | `tool:<tool name>` | the tool's own date. No date: no signal; it goes in the note |
+| A rumour, a forum post, a claim with no link | not a signal | mention it in the handoff note as unverified |
+
+Open the page whenever you can; the second row is for when you cannot.
 
 Rotate the angle between runs (different trigger, sub-industry or city each
 day) so the same search is not exhausted, and record recipes that worked in
@@ -1354,11 +1537,22 @@ and the drops. It removes:
 - failed must-haves, Anti-ICP matches, and companies that could not reach
   Warm even with a perfect contact (`cannot_reach_warm`).
 
+Each drop lists every reason that applies. `shortlist` writes `seen.json`
+and `runs.json`; running it again the same day adds the new companies to the
+day's counts without counting anyone twice.
+
 Only `enrich_these` goes forward. A record there with
 `already_delivered_here` is a returning account: find a different person, and
-only as many as `contact_slots_left`. If the list is much shorter than
-needed, go back to step 3 with a different angle once or twice, then accept
-the shortfall.
+only as many as `contact_slots_left`. A record flagged `needs_fit_check:<ids>`
+reaches Warm only if those unknown criteria are true: try one more source for
+them (the company's own site, a second tool) before looking for people, and
+skip the company today if they stay unknown and credits are tight.
+
+If the list is much shorter than needed, go back to step 3 with a different
+angle once or twice, then accept the shortfall. If every source in
+`config.json` `tools` has already been queried with every angle the ICP
+allows, do not repeat a search: accept the shortfall and say in the report
+that the sources are exhausted for today.
 
 ### 5. Find people
 
@@ -1366,21 +1560,32 @@ For each shortlisted company, find people in the roles listed in
 `dmu.deliverable_roles`, using the contact-search tools and the titles in
 `icp.md`: the role marked "approach first", then the economic buyer. Other
 roles (users, technical evaluators, blockers) are context for the note, not
-leads; the script drops them. At most `dedupe.max_contacts_per_account`
-people per company.
+leads; the script drops them. Record everyone you find in a deliverable role:
+the script keeps the best `dedupe.max_contacts_per_account` per company
+whatever order they are listed in.
 
 Confirm the person still works there when the source allows it; job-change
-data is a common source of stale leads. Set `dmu_role` on each record. When a
-signal is about a person (a new COO was appointed), check that the contact you
-found is that person, by name or start date; if you cannot tell, say so in
-`why_now` rather than implying it.
+data is a common source of stale leads. Set `dmu_role` on each record, and
+`country` to where the person sits (the head office country when no source
+says). When a signal is about a person (a new COO was appointed), check that
+the contact you found is that person, by name or start date. If you cannot
+tell, set `"contact_unconfirmed": true` and say so in `why_now`: the lead can
+still be Warm, but not Hot on a signal that may describe someone else.
 
 **Check before you pay.** Write the people you found (names, titles,
-LinkedIn URLs, no emails yet) to a file and run them through `pipeline` with
-`--no-backlog`. Nothing is committed. Its `dropped` list shows who is already
-delivered, on the exclusion list, or a probable match for a do-not-contact
-address (`excluded_dnc_probable`). Do not reveal contact details for anyone
-it drops.
+LinkedIn URLs, no emails yet), each with the company's `fit` and `signals`,
+to `people.json` and run:
+
+```
+python scripts/sdr.py precheck -w <workspace> --in people.json
+```
+
+It writes nothing. `reveal_in_this_order` is who is worth a lookup, with what
+the lookup could change (`could become Hot`, `would become Warm`, or `tier
+would not change`). `do_not_reveal` is everyone else, with the reason:
+already delivered, on the exclusion list, a probable match for a
+do-not-contact address (`excluded_dnc_probable`), over the per-company cap,
+an excluded title or role, or unable to reach Warm. Spend nothing on them.
 
 If the CRM is connected, search it for each remaining person and company now.
 Drop anyone who already exists, and add customers or open deals you discover
@@ -1394,17 +1599,23 @@ Run the waterfall from `tool-stack.md` on the people left. For each, record:
   `valid`, `deliverable` and `verified` as verified, `accept_all`,
   `catch-all` and `risky` as accept-all, `invalid` and `not_found` as no
   email, and anything else as unverified.
-- `phone`, with `"phone_type": "switchboard"` when it is a main company line.
-  A switchboard number is useful in the note but does not make a lead
-  reachable.
+- `phone`, with `phone_type` when the source says what the number is:
+  `mobile` or `direct` for the person's own line, `switchboard` for a main
+  company line. If the source does not say, leave `phone_type` out and say
+  in the note that the number is unconfirmed. Only a number labelled mobile
+  or direct makes a lead reachable for Hot.
 - `linkedin_url`.
 - `sources`: only the tools and pages that actually supplied a field on this
   record. A lookup that returned nothing is not a source; mention it in the
   handoff note ("email not found by <tool>") so nobody pays for it twice.
 
-Reveal in order of shortlist score, and stop when the people with a verified
-route number about a third more than today's targets. You do not need to
-re-score after each reveal.
+Reveal in the order `precheck` gave. Pay for everyone marked `could become
+Hot` or `would become Warm`. Pay for `tier would not change` (already Warm
+through LinkedIn, and a lookup cannot make them Hot) only while today's
+credit cap allows: an email still helps the rep, but it is the first spend
+to cut. Stop when the people with a verified route number about a third more
+than today's targets, or when the list runs out. You do not need to re-score
+after each reveal.
 
 ### 7. Score, tier and assign
 
@@ -1412,8 +1623,11 @@ re-score after each reveal.
 python scripts/sdr.py pipeline -w <workspace> --in enriched.json --out result.json
 ```
 
-Shortlist records can be passed in as they are; ids and scores are
-recomputed. `result.json` has four lists:
+Pass in everyone from `people.json`, including the people you did not
+reveal, so the report's funnel and drop reasons cover the whole day; the
+script drops them again for the same reasons. Shortlist records can be
+passed in as they are; ids and scores are recomputed. `result.json` has four
+lists:
 
 - `deliver`: Hot and Warm leads for today, each with `score`, `tier`,
   `owner`, `task_due` and `flags`. All Hot leads are delivered even above
@@ -1425,11 +1639,13 @@ recomputed. `result.json` has four lists:
 
 Read the flags. Each `not_hot_because:` flag names one thing that kept a lead
 out of Hot (`score_73_of_75`, `no_verified_contact`, `no_fresh_signal`,
-`not_a_decision_role`, `unverified_must_have`). A lead held back only by
-`no_verified_contact` is worth one more enrichment attempt with a different
-provider, then re-run `pipeline`. `account_has_do_not_contact_person` means
-someone else at that company asked not to be contacted: deliver the lead, and
-say so in the note.
+`not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`). A lead
+held back only by `no_verified_contact` is worth one more enrichment attempt
+with a different provider, then re-run `pipeline`.
+`account_has_do_not_contact_person` means someone else at that company asked
+not to be contacted: deliver the lead, and say so in the note.
+`phone_type_unknown_not_counted_as_direct` and `routing_country_ignored` are
+information for the note, not errors.
 
 ### 8. Write the handoff
 
@@ -1439,8 +1655,13 @@ Edit `result.json` and add three fields to each lead in `deliver`:
 - `opener`: one suggested first line for the rep.
 - `handoff_note`: the full note from `crm-and-routing.md`.
 
-Write them in `locale.rep_language`, or `locale.language` if that is empty.
-This is the step where judgement matters most; do not template it.
+Write them in `locale.rep_language`, or `locale.language` if that is empty,
+including the labels of the note. The source link lives in the signal and in
+the note's "Why now" line; `why_now` itself is a sentence a rep can say, so
+it needs the event and its date, not the URL. Put every warning a rep must
+see in the note (see "The handoff note" in `crm-and-routing.md`): the report
+prints the note in full. This is the step where judgement matters most; do
+not template it.
 
 ### 9. Audit
 
@@ -1455,8 +1676,8 @@ record no longer supports, and anything that has landed on the exclusion list
 since the run started. For each error, fix the record from evidence (then
 re-run `pipeline` if scoring inputs changed) or remove the lead. Warnings
 (email domain differs from the company's, generic mailbox, no title, no
-opener) do not block, but check each one; they are where wrong-person leads
-hide.
+opener, a phone with no type, an unconfirmed contact) do not block, but
+check each one; they are where wrong-person leads hide.
 
 Do not deliver with audit errors outstanding.
 
@@ -1479,7 +1700,10 @@ python scripts/sdr.py commit -w <workspace> --in result.json
 
 Commit after the CRM writes, never before: the ledger must describe what
 actually landed. Leads marked `failed` are queued for the next run.
-`commit` is safe to repeat.
+`commit` is safe to repeat with the same file: leads already in the ledger
+are skipped and the day's credits are not counted twice. A ledger written by
+an older version of the script is upgraded to the current columns
+automatically.
 
 ### 11. Report and notify
 
@@ -1490,10 +1714,12 @@ Write your sections (see "The report") to
 python scripts/sdr.py report -w <workspace>
 ```
 
-`report` builds the numbers, the funnel and the lead details from the
-workspace, and inserts your notes file. It can be run again at any time
-without losing anything. Send the summary and the per-rep digests as
-`notifications` in `config.json` allows. If the workspace lives in a cloud
+`report` builds the numbers, the funnel and the leads grouped by owner from
+the workspace, and inserts your notes file. It can be run again at any time
+without losing anything. Each owner's section is that rep's digest (contact
+route, why now, opener, handoff note, task date, things to check): send or
+draft it as `notifications` in `config.json` allows, and do not write a
+separate digest file. If the workspace lives in a cloud
 location or a git repository, save or push it now so the next run sees
 today's ledger.
 
@@ -1520,14 +1746,17 @@ the same way.
 
 | Situation | Do this |
 |---|---|
-| A person looks like the owner of a do-not-contact email, but the email is not confirmed | Treat as do-not-contact. No lookup, no delivery. Propose adding their name to the `exclusions.csv` row. |
+| A person looks like the owner of a do-not-contact email, but the email is not confirmed | Treat as do-not-contact. No lookup, no delivery. In "Needs your attention", propose adding their name to that row's `contact_name` column (if the file has no such column, `validate` says to add it). |
 | Another person at a company where someone is do-not-contact | Deliver, with a line in the note. A do-not-contact entry with no person named covers the whole company. |
 | A company cannot reach Warm even with a perfect contact | Spend nothing on it. `shortlist` drops it and remembers it. |
 | A user or technical role is the only person found | Not a lead. Mention them in the note of a deliverable contact, or leave the company for another day. |
-| A company operates in two of the rep territories | `country` is where the contact sits. If the trigger is elsewhere, set `routing_country` to route by the trigger. |
+| A company operates in two of the rep territories | `country` is where the contact sits, or the head office when no source says. Record where the trigger happened in `routing_country`. Which one decides the owner is the team's choice in `routing.route_by`, not yours; the default is the contact's country. |
+| A signal names a role but not the person, and you cannot confirm your contact is that person | Set `contact_unconfirmed: true`. Warm at most. |
+| A lookup could not change a person's tier | Pay only while the cap allows; it is the first spend to cut. |
+| A tool returned a phone number without saying what kind | Keep it, leave `phone_type` out, say "number unconfirmed" in the note. It does not make the lead Hot. |
 | A fact has a tool as its only source | Fine for `fit`. As a signal, `tool:<name>` with the tool's date; no date, no signal. |
 | A rumour or unsourced claim | Never in `signals`. One line in the note, marked unverified. |
-| `icp.md` and `config.json` disagree | `config.json` is what the scripts enforce; follow it today and report the mismatch. |
+| `icp.md` and `config.json` disagree | `config.json` is what the scripts enforce; follow it today and report the mismatch. `validate` finds mismatched ids and title keywords; report any other you notice. |
 | The run is short of target and the remaining candidates are weak | Deliver fewer. Say what was missing. |
 
 ## When things go wrong
@@ -1540,6 +1769,7 @@ the same way.
 | Almost nothing reaches Hot | Report which blocker dominates (`no_fresh_signal`, `no_verified_contact`, `not_a_decision_role`, or scores a few points short). This is a tuning question for the user, not something to fix by lowering the bar mid-run. |
 | CRM write fails | See "When a write fails" in `crm-and-routing.md`. |
 | Code cannot be run | Apply `scoring.md` by hand and keep the ledger as a table. Say so in the report. |
+| A command prints `error: unexpected ...` | A script fault or a damaged file. Do not edit workspace files by hand to get past it. Run `validate`. If the failure is before `commit`: deliver nothing and report the line. If it is after `commit` (in `report`): the leads are delivered and recorded; write the report yourself from `result.json`, put the error line at the top, and stop. |
 | The run is close to its time or tool-call limit | Stop sourcing, finish scoring, deliver what is ready, commit, report. A partial run that is committed is better than a full run that is lost. |
 | Something looks wrong with the workspace (ledger empty or much smaller than the reports say, exclusions missing) | Deliver nothing and report it. A wrong ledger means duplicates and contacting clients. A ledger with rows but no past reports is not an alarm; reports may simply live elsewhere. |
 
@@ -1549,8 +1779,11 @@ unverified email as verified, or delivering a nurture lead as Warm.
 ## The report
 
 `report` writes the progress table, the funnel (sourced, shortlisted, scored,
-delivered, nurture, held, drops by reason, credits), the split by owner and a
-block per lead with its why now and opener. You write the judgement, in
+delivered, nurture, held, drops by reason, credits), the split by owner, and
+a section per owner with each lead's contact route, signal, why now, opener,
+handoff note, task date and flags to check. In the progress table, "expected
+before today" is the share of the monthly goal that the working days already
+gone should have produced. You write the judgement, in
 `reports/<date>.notes.md`, in `locale.language`:
 
 - **Headline:** delivered versus target, in one sentence, and whether the
@@ -1574,7 +1807,7 @@ quota       -> hot 2, warm 5, source 21
 sourced     -> 26 companies (9 with a fresh trigger)
 shortlist   -> 5 dropped (2 clients, 1 in cooldown, 1 outside geography, 1 cannot reach warm); 21 to enrich
 people      -> 31 contacts across 21 companies
-pre-check   -> 3 dropped before any reveal (2 already delivered, 1 probable do-not-contact)
+precheck    -> 24 worth a lookup; 7 not (2 already delivered, 1 probable do-not-contact, 4 over the per-company cap)
 enrichment  -> 19 verified emails, 5 catch-all, 4 none
 pipeline    -> 3 hot, 9 warm (5 delivered, 4 held), 6 nurture, 10 dropped
 handoff     -> why_now, opener and note written on 8 leads
@@ -1799,6 +2032,8 @@ Field rules:
 
 - `fit`: keys are the criterion ids in `config.json` `scoring.fit.criteria`.
   `true` = confirmed, `false` = confirmed not, missing or `null` = unknown.
+  A tool that looked and answered "none" or "0" confirms `false`; a field the
+  tool left empty or `null` is unknown.
 - `anti_icp`: names of hard exclusion rules this company matches. Any entry
   disqualifies it.
 - `signals[].type`: an id from `scoring.timing.signals`. Each needs a
@@ -1809,17 +2044,26 @@ Field rules:
   `valid` and `deliverable` as **verified**; `accept_all`, `catch-all` and
   `risky` as **accept-all** (the server accepts any address, so it may still
   bounce); `invalid`, `undeliverable` and `not_found` as **no email**; and
-  anything else as **unverified**.
-- `phone_type`: `direct` or `mobile` for the person's own number;
-  `switchboard` for a main company line, which is kept for the note but
-  earns no points and does not make a lead reachable.
+  anything else as **unverified**. Results and the ledger carry one of
+  `verified`, `accept_all`, `unverified` or `not_found`.
+- `phone_type`: `direct` or `mobile` when the source says the number is the
+  person's own; `switchboard` for a main company line, which is kept for the
+  note but earns no points. Leave it out when the source does not say: the
+  number then earns its points but does not make the lead reachable for Hot,
+  and `audit` reminds you.
+- `contact_unconfirmed`: set to `true` when the signal is about a person (a
+  new COO was appointed) and you could not confirm that this contact is that
+  person. The lead keeps its points but cannot be Hot.
 - `dmu_role`: `economic_buyer`, `decision_maker`, `champion`,
   `technical_evaluator`, `user` or `blocker`. One role per person: when
   someone is both champion and decision maker, use the more senior role.
-- `country`: where the contact sits. Routing reads it, and understands common
-  spellings (Egypt, EG, مصر; Saudi Arabia, KSA, السعودية; UAE, and so on). Set
-  `routing_country` only when the lead should be routed by a different
-  country, for example where the trigger happened.
+- `country`: where the contact sits; when no source says, the country of
+  the company's head office. Routing reads it, and understands common
+  spellings (Egypt, EG, مصر; Saudi Arabia, KSA, السعودية; UAE, and so on).
+- `routing_country`: where the trigger happened, when that is a different
+  country. Always record it when you know it. It changes the owner only if
+  `routing.route_by` is `trigger_country`; otherwise the lead is routed by
+  `country` and carries a `routing_country_ignored` flag.
 - `sources`: the tools and pages that supplied a field on this record. A
   lookup that returned nothing is not a source.
 - `why_now`, `opener`, `handoff_note`: written by you after `pipeline`, on
@@ -1847,7 +2091,7 @@ earned.
   add up, capped at 30.
 
 **Reach (0 to 20).** Email: 12 if verified, 6 if accept-all, 2 if unverified.
-Direct phone: 5 (a switchboard number earns nothing). LinkedIn URL: 3.
+Phone: 5 (a switchboard number earns nothing). LinkedIn URL: 3.
 Capped at 20. A shared inbox (`info@`, `sales@`,
 `contact@` and similar) scores as unverified whatever the verifier says: it
 may be deliverable, but it does not reach this person.
@@ -1860,31 +2104,43 @@ Checked in this order:
    is `false`, the job title contains a keyword from
    `dmu.exclude_title_keywords` (matched on whole words, so "intern" does not
    catch "International"), or `dmu_role` is set and is not in
-   `dmu.deliverable_roles`. At the shortlist stage a company is also dropped
-   when fit plus timing plus the maximum reach would still be below Warm
-   (`cannot_reach_warm`).
+   `dmu.deliverable_roles`. Every reason that applies is listed. At the
+   shortlist stage a company is also dropped when it could not reach Warm
+   even with a perfect contact and every unknown criterion confirmed
+   (`cannot_reach_warm`). A company that reaches Warm only if its unknown
+   criteria turn out true stays in, flagged `needs_fit_check:<ids>`: check
+   those criteria from a second source before paying for its people.
 2. **Hot** if all of these hold:
    - score at least `tiers.hot.min_score` (default 75)
    - at least one fresh dated signal with a source
-   - reachable: a verified email or a direct phone number (an accept-all
-     email counts only if `accept_catch_all` is true)
+   - reachable: a verified email, or a phone number labelled `direct` or
+     `mobile` (an accept-all email counts only if `accept_catch_all` is true)
    - `dmu_role` is in `tiers.hot.roles`
    - no must-have criterion is unknown
+   - `contact_unconfirmed` is not set
 3. **Warm** if the score is at least `tiers.warm.min_score` (default 50) and
    there is at least one contact route (email, phone or LinkedIn URL).
 4. **Nurture** otherwise: recorded, not delivered, not counted.
 
 A Warm lead carries one `not_hot_because:` flag for each thing that kept it
 out of Hot: `score_73_of_75`, `no_fresh_signal`, `no_verified_contact`,
-`not_a_decision_role`, `unverified_must_have`. Those flags are the fastest way
-to see what to fix, and near misses on score are worth a line in the report.
+`not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`. Those
+flags are the fastest way to see what to fix, and near misses on score are
+worth a line in the report.
 
 **Check the thresholds against the weights.** After setting weights in setup,
-score three made-up leads with `pipeline --ignore-quota` on a scratch copy of
-the workspace: the ideal lead (should be Hot), a full-fit company with no
-trigger and only a LinkedIn URL (should be Warm if that is what the user
-calls Warm), and a partial fit (should be Nurture). If they land in the wrong
-tier, adjust the weights or thresholds before the pilot, not after.
+run `python scripts/sdr.py simulate -w <workspace>`. It scores made-up leads
+with the real config and writes nothing: the ideal lead, a full-fit company
+with each signal on its own and only a verified email, full fit with no
+signal, full fit minus each nice-to-have reached only through LinkedIn, and
+a company with nothing but the must-haves. Its `findings` name the cliff
+edges: a signal too weak to make an otherwise ideal lead Hot, a single
+missing nice-to-have that drops a lead below Warm, a must-haves-only company
+that one signal makes Hot. For each finding, either change the weights or
+thresholds, or show it to the user in plain words ("a company that matches
+everything but has no visible pain will not be delivered unless we find an
+email") and record that they accepted it in the `icp.md` change log. Do this
+before the pilot, not after.
 
 ## Duplicate rules
 
@@ -1907,7 +2163,11 @@ A candidate is dropped, with the reason, if:
 - it scored Nurture within `dedupe.nurture_recheck_days` (`recently_evaluated`)
 - it appears twice in today's batch (`duplicate_in_batch`)
 - the company already has `dedupe.max_contacts_per_account` delivered
-  contacts within `dedupe.account_cooldown_days` (`account_cap`)
+  contacts within `dedupe.account_cooldown_days`, or more people qualified
+  today than the slots left (`account_cap`). The cap is applied after
+  scoring, so the order of the input does not matter: Hot leads are kept
+  first, then one person per role before a second in the same role, in the
+  order `dmu.approach_first` (if set), `dmu.deliverable_roles`, then score.
 - it is a company-only record for a company with delivered contacts inside
   the cooldown, and it carries no sourced signal newer than the last delivery
   (`account_in_cooldown`). With a newer signal it comes back, marked with
@@ -1949,8 +2209,9 @@ Hot leads are assigned first, highest score first. For each lead:
 
 1. If the company already has an owner in the ledger, use that owner.
 2. Otherwise take the active reps whose `segments` match the lead's country
-   (`routing_country` if set), industry and tier (empty lists match anything)
-   and who are under `max_per_day`. Countries match across common spellings;
+   (`country`, or `routing_country` when `routing.route_by` is
+   `trigger_country`), industry and tier (empty lists match anything) and who
+   are under `max_per_day`. Countries match across common spellings;
    industries must be spelled the way `segments.industries` spells them.
 3. Among them, pick the one with the fewest leads of this tier this month
    divided by their `weight`.
@@ -1970,7 +2231,9 @@ signal, a lead now on the exclusion list, the same lead twice. Warnings
 (check): email domain differs from the company domain, personal or generic
 mailbox, no title, no `dmu_role`, no owner, no opener, another person at the
 company is do-not-contact, a signal source that is neither a link nor
-`tool:<name>`.
+`tool:<name>`, a phone with no `phone_type`, `contact_unconfirmed`, and a
+country outside `markets.countries` on a lead whose geography is marked
+true.
 
 ## Outcomes and stats
 
@@ -2187,7 +2450,8 @@ assistant to send messages to prospects:
 
 > The agent's knowledge base about the seller. Written once in setup, updated
 > whenever the offer changes. Replace every TODO. Mark anything the user did
-> not confirm as "(assumed)" so it is easy to correct later.
+> not confirm as "(assumed)", and anything they were asked and did not answer
+> as "OPEN: <the question>", so both are easy to find later.
 
 ## Who we are
 - Company: TODO
@@ -2238,7 +2502,7 @@ Files, links and CRM exports this profile was built from, with dates:
 > signal has an `id`; the same ids carry the weights in `config.json`, so the
 > two files must change together. Replace every TODO.
 
-Approved by: TODO on TODO (date). Version: 1
+Approved by: TODO (the user's name) on TODO (date). Version: 1
 
 ## 1. Evidence base
 What the model was derived from: number of existing clients analysed, which
@@ -2263,6 +2527,8 @@ written exactly as in `team[].segments.industries` in config.json (TODO: list
 them). `country` is where the contact sits.
 
 ## 3. Decision Making Unit (people)
+Mark exactly one role "yes" under Approach first, and put the same role in `dmu.approach_first` in config.json.
+
 | Role in the deal | Typical titles (and Arabic / local equivalents) | Seniority | What they care about | Approach first? |
 |---|---|---|---|---|
 | economic_buyer | TODO | | | |
@@ -2274,6 +2540,7 @@ them). `country` is where the contact sits.
 
 Title keywords to search: TODO
 Title keywords to exclude (interns, students, assistants, consultants...): TODO
+(One line, comma-separated, the same words as `dmu.exclude_title_keywords` in config.json; `validate` compares them.)
 Roles that are delivered as leads (must equal `dmu.deliverable_roles` in config.json): TODO
 Contacts to deliver per account (must equal `dedupe.max_contacts_per_account`): TODO (default 2; the role marked "approach first", then the economic buyer)
 
@@ -2282,7 +2549,7 @@ Hard exclusions disqualify a company outright. Soft exclusions lower priority.
 
 | Type | Rule name (goes in a candidate's `anti_icp` list) | Rule | Why |
 |---|---|---|---|
-| hard | TODO_rule_name | TODO | TODO |
+| hard | TODO_rule_name (or `must_have:<criterion id>` when the rule is held as a must-have) | TODO | TODO |
 | soft | | TODO | TODO |
 
 Always excluded, whatever the fit: existing clients, open deals, competitors,
@@ -2340,11 +2607,14 @@ report; add the ones that worked here at the weekly review.
     "name": "",
     "website": ""
   },
+  "markets": {
+    "countries": []
+  },
   "locale": {
     "timezone": "Africa/Cairo",
     "work_days": ["sun", "mon", "tue", "wed", "thu"],
     "holidays": [],
-    "language": "ar",
+    "language": "ar-EG",
     "rep_language": ""
   },
   "goals": {
@@ -2401,6 +2671,7 @@ report; add the ones that worked here at the weekly review.
     }
   },
   "dmu": {
+    "approach_first": "",
     "deliverable_roles": ["economic_buyer", "decision_maker", "champion"],
     "exclude_title_keywords": ["intern", "student", "trainee", "assistant", "freelance", "volunteer", "متدرب", "طالب"]
   },
@@ -2423,6 +2694,7 @@ report; add the ones that worked here at the weekly review.
   ],
   "routing": {
     "keep_account_owner": true,
+    "route_by": "contact_country",
     "fallback_owner": ""
   },
   "tools": {
@@ -2433,7 +2705,8 @@ report; add the ones that worked here at the weekly review.
     "signals": [],
     "crm": "",
     "notify": [],
-    "recommended_not_connected": []
+    "recommended_not_connected": [],
+    "inventory_date": ""
   },
   "budget": {
     "daily_credit_caps": {},
@@ -2491,3 +2764,7 @@ report; add the ones that worked here at the weekly review.
 ## Template: outcomes.csv
 
 `lead_id,email,outcome,reason,updated`
+
+## Template: lead-sheet.csv
+
+`date,tier,score,owner,task_due,company,contact_name,title,dmu_role,email,email_status,phone,linkedin_url,country,industry,why_now,source_url,opener,handoff_note,lead_id,status,rep_notes,outcome`

@@ -6,11 +6,14 @@
     "name": "",
     "website": ""
   },
+  "markets": {
+    "countries": []
+  },
   "locale": {
     "timezone": "Africa/Cairo",
     "work_days": ["sun", "mon", "tue", "wed", "thu"],
     "holidays": [],
-    "language": "ar",
+    "language": "ar-EG",
     "rep_language": ""
   },
   "goals": {
@@ -67,6 +70,7 @@
     }
   },
   "dmu": {
+    "approach_first": "",
     "deliverable_roles": ["economic_buyer", "decision_maker", "champion"],
     "exclude_title_keywords": ["intern", "student", "trainee", "assistant", "freelance", "volunteer", "متدرب", "طالب"]
   },
@@ -89,6 +93,7 @@
   ],
   "routing": {
     "keep_account_owner": true,
+    "route_by": "contact_country",
     "fallback_owner": ""
   },
   "tools": {
@@ -99,7 +104,8 @@
     "signals": [],
     "crm": "",
     "notify": [],
-    "recommended_not_connected": []
+    "recommended_not_connected": [],
+    "inventory_date": ""
   },
   "budget": {
     "daily_credit_caps": {},

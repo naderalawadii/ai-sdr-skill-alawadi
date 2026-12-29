@@ -87,7 +87,9 @@ The CRM belongs to the sales team. Treat it carefully.
 ## The handoff note
 
 Reps decide in a few seconds whether a lead is worth their time. Give them
-the reason first. Write the note in the language the team works in.
+the reason first. Write the note, including these labels, in
+`locale.rep_language` (or `locale.language` when that is empty); keep names,
+titles and sales terms as the team uses them.
 
 ```
 Why this company: <fit in one line, citing the ICP match>
@@ -102,6 +104,11 @@ Score: <n> (fit <a> / timing <b> / reach <c>) | Found via: <sources>
 A good opener refers to the specific event and connects it to a result the
 user has delivered for a similar client. It is a suggestion for a human to
 edit, not a message to send.
+
+The note is also where warnings go, in plain words, because it is the one
+thing every rep reads: someone else at the company asked not to be contacted,
+the contact could not be confirmed as the person in the news, a phone number
+may be a switchboard, an email could not be found and by which tool.
 
 ## Routing
 
@@ -131,8 +138,8 @@ running both produces surprises.
 
 Per `notifications` in `config.json`:
 
-- `mode: "draft"` (default): prepare the message and leave it as a draft or
-  include it in the report for the manager to forward.
+- `mode: "draft"` (default): prepare the message and leave it as a draft, or
+  let the report carry it for the manager to forward.
 - `mode: "send"`: post it to the channel or send it. Use this only after the
   user has explicitly chosen it in setup, and only to internal recipients
   listed in `notifications.recipients`.
@@ -149,6 +156,12 @@ WARM
 ...
 ```
 
+The report already contains each rep's digest: its "Leads by owner" part has
+one section per rep, Hot first, with the contact route, why now, opener, the
+full handoff note, the task date and anything to check. When the channel is
+"report file only" or drafts, that section is the digest; do not write a
+second file. When messages are sent, send each rep their own section.
+
 Never include prospects as recipients of anything.
 
 ## No CRM
@@ -157,13 +170,23 @@ Leave `crm.system` empty. `commit` then writes every delivered lead to
 `lead-sheet.csv` in the workspace: date, tier, score, owner, task date,
 company, person, contact details, why now, source, opener, the full handoff
 note, and three columns the team fills in (`status`, `rep_notes`,
-`outcome`). The lead's `crm_status` is `no_crm`.
+`outcome`). The lead's `crm_status` is `no_crm`. `init` creates the file with
+its header row, which is the exact column list.
 
 - If the team wants a shared sheet (Google Sheets, Excel online, Airtable),
-  create it once in setup with the same columns, record its link in
-  `crm.location`, name the connector in `tools.crm`, and append each day's
-  new rows there after `commit`. One tab or view per rep filtered by owner
-  works well. Prove it in setup with one test row, as with a CRM.
+  create it once in setup with the header row copied from `lead-sheet.csv`,
+  record its link in `crm.location`, name the connector in `tools.crm`, and
+  append each day's new rows there after `commit`. One tab or view per rep
+  filtered by owner works well. Prove it in setup the way a CRM is proved:
+  add one row with the company "TEST - delete me", show the user, and remove
+  it when they have seen it.
+- With no shared sheet, the proof is simpler: show the user the header of
+  `lead-sheet.csv`, tell them where the file is, and get their yes that this
+  is where leads should land. The pilot fills it with real rows.
+- If the user wants a shared sheet but its connector is not connected yet,
+  leads land in `lead-sheet.csv` meanwhile: say so, add the open item
+  `lead_store: connect <sheet> and copy the rows across`, and set the flag
+  once the user agrees to start that way.
 - `team[].crm_owner_id` stays empty; the owner is the rep's name.
 - There are no CRM tasks, so the follow-up date is the `task_due` column and
   appears in each rep's digest.

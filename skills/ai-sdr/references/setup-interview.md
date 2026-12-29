@@ -30,6 +30,14 @@ rather correct a draft than answer a questionnaire.
   lost if the conversation ends.
 - **Mark assumptions.** Anything inferred rather than confirmed is written
   with "(assumed)" so it can be found and checked later.
+- **Mark what was asked and not answered.** Write `OPEN: <the question>` in
+  its place and add it to `setup.open_items`. Do not write "not provided" or
+  leave it blank: `validate` counts `OPEN:` markers so nothing is forgotten.
+  The lists below are what to try to learn; only the items named in the flag
+  table in `SKILL.md` hold a step back.
+- **Know who you are talking to.** Early on, get the user's name, role and
+  the email the daily report should go to. Their name goes on the approval
+  line in `icp.md`; the email goes in `notifications.recipients`.
 
 ## Step 1: brief and knowledge base
 
@@ -126,8 +134,8 @@ partly a test of that hypothesis.
   only), do not quietly change either. Show the arithmetic and the four
   options from "Credit math", let the user choose, and until they do keep
   their number in `goals.monthly` with the conflict written in `goals.note`.
-  As a guide, a free-only stack supports roughly three to six well-evidenced
-  leads a working day, most of them Warm.
+  "Credit math" gives planning figures to use when no tool is connected yet,
+  so the choice always has numbers on both sides.
 
 **What Hot and Warm mean here.** Offer the defaults and let them edit:
 - Hot: strong ICP fit, a fresh trigger or intent signal with a source, and a
@@ -146,7 +154,9 @@ wording: see "Check the thresholds against the weights" in `scoring.md`.
   Monday to Friday elsewhere), public holidays or shutdown weeks. Holidays go
   in `locale.holidays` as `YYYY-MM-DD` dates; ask the user for them or look
   them up, do not list them from memory. One list covers the whole team, so
-  with reps in two countries include only the days nobody works.
+  with reps in two countries include only the days nobody works. An empty
+  list is allowed: the run then works every working day, and the user can add
+  dates at any time.
 - What time the team starts, so the run finishes before they do.
 
 **Team and routing**
@@ -154,7 +164,12 @@ wording: see "Check the thresholds against the weights" in `scoring.md`.
 - How to split: evenly, weighted (a senior rep takes double), or by segment
   (country, industry, or "only hot leads go to X").
 - Any daily cap per rep.
-- Who gets a lead nobody matches (`routing.fallback_owner`).
+- Who gets a lead nobody matches (`routing.fallback_owner`): write the name
+  exactly as it appears in `team[].name`, in whatever script that is.
+- With reps split by country: which country decides when a company sits in
+  one and its news is about another. `routing.route_by` is
+  `contact_country` (the default: where the person sits, or the head office
+  when that is unknown) or `trigger_country`.
 - How reps should be told: CRM task only, a Slack or Teams message, an email
   digest. And whether messages are sent automatically or left as drafts
   (`notifications.mode`); default to drafts until the user says otherwise.
@@ -162,12 +177,14 @@ wording: see "Check the thresholds against the weights" in `scoring.md`.
   "email"); `notifications.recipients` is who gets the daily report, normally
   the manager. Reps get their own digest at `team[].email`. If addresses are
   missing, add an open item rather than leaving it silent.
-- Which language reps want their leads in (`locale.rep_language`), if it
-  differs from the user's.
+- Which language and dialect reps want their leads in
+  (`locale.rep_language`, in words: "Egyptian Arabic", "English"). One value
+  covers the team; if reps differ, use the one the manager chooses and add
+  the others as an open item.
 - Which DMU roles are worth a rep's time (`dmu.deliverable_roles`) and how
   many contacts per company (`dedupe.max_contacts_per_account`, default 2).
-- Whose name goes on the ICP approval line in `icp.md`: the person who says
-  yes to it in this conversation.
+- Which markets count as "in territory" (`markets.countries`), so a lead
+  whose country is outside them is questioned at audit.
 
 If there is no sales team and the user is the only seller, list them as the
 single owner. The routing still works.
@@ -180,6 +197,10 @@ single owner. The routing still works.
   founder's own background as proof.
 - **No CRM:** offer a spreadsheet or a Notion database as the lead store; see
   `crm-and-routing.md`.
+- **Hard or soft exclusion not stated:** when the user lists a kind of
+  customer among their bad ones without saying how bad, make it a hard
+  exclusion if they said they lose money or cannot serve them, soft if they
+  only said deals are slow or small. Mark it "(assumed)" and ask.
 - **No budget for data tools:** build the stack from free tiers and web
   research, and size the goals to match. Be clear about the volume this
   supports.

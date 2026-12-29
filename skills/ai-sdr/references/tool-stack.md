@@ -50,7 +50,8 @@ jobs 1, 3 and 4, a verifier, web search for signals, and a CRM.
    try them, and caps into `budget`. Only tools that passed the test call in
    item 2 go in the job lists, because a daily run treats everything listed
    there as available. Tools you recommend that are not connected yet go in
-   `tools.recommended_not_connected`, each with the job it would cover.
+   `tools.recommended_not_connected`, one object each:
+   `{"tool": "Hunter", "job": "email_finder", "why": "free tier covers the pilot"}`.
 
 If nothing is connected at all, the step is not finished: say plainly that a
 daily run has nowhere to look, give the user the two or three connections to
@@ -141,9 +142,25 @@ credits needed per month      ≈ leads × contacts × credits per reveal
 
 Take credits per reveal and the available balance from the tool's own usage
 or pricing call, never from memory, and record the figures in
-`budget.credits_per_reveal` and `budget.notes`. If no tool is connected yet,
-do the sum with "unknown" in those places, show the user which numbers are
-missing, and add an open item to finish it once the tools are in.
+`budget.credits_per_reveal` (an object keyed by tool name, `{}` while no
+tool is connected) and `budget.notes`.
+
+**When no finder or verifier is connected yet**, the sum still has numbers,
+because the tier rules supply them:
+
+- **Hot is 0.** A Hot lead needs a verified email or a direct phone, and
+  nothing connected can verify one. A named email published on a company's
+  own site counts as unverified.
+- **Warm is about 3 to 6 a working day** from web research alone, so roughly
+  60 to 130 a month. This is a planning figure, not a measurement; the pilot
+  replaces it with a real one.
+- With a finder's free tier, Hot is capped by the verifications that tier
+  allows per month. Read the number from the tool's plan or usage call once
+  it is connected.
+
+Say exactly that to the user ("with nothing connected, the honest number is
+zero Hot and about N Warm a month"), show the four options below with those
+numbers, and add an open item to redo the sum once the tools are in.
 
 Compare with the credits available across the connected tools. If the need is
 larger, there are only four honest options, and the user picks:
@@ -167,11 +184,16 @@ cannot drain the month.
   `sdr.py shortlist`, never for the raw search results.
 - Reveal email before phone unless the user's motion is call-first; phone
   credits usually cost more.
-- Reveal in shortlist order and stop when the people with a verified route
-  number about a third more than today's targets. Extra qualified leads go to
-  the backlog; extra credits are wasted.
-- Never pay for someone `pipeline` would drop: run the names through it first
-  (see "Check before you pay" in `daily-run.md`).
+- Never pay for someone the pipeline would drop: run the names through
+  `precheck` first (see "Check before you pay" in `daily-run.md`) and reveal
+  in the order it gives. Pay for everyone whose tier a lookup could change;
+  pay for people whose tier would not change only while today's cap allows,
+  because for them a lookup only adds a contact route.
+- Stop when the people with a verified route number about a third more than
+  today's targets, or the list runs out, whichever comes first. Extra
+  qualified leads go to the backlog; extra credits are wasted.
+- A lookup the tool charged for counts as spent even when it found nothing.
+  If the tool charges only for results, count only those.
 - If a tool errors or rate-limits, wait once and retry once, then move to the
   next tool in the list. Do not loop.
 - Report credits used per tool at the end of every run.

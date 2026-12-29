@@ -5,7 +5,7 @@
 > signal has an `id`; the same ids carry the weights in `config.json`, so the
 > two files must change together. Replace every TODO.
 
-Approved by: TODO on TODO (date). Version: 1
+Approved by: TODO (the user's name) on TODO (date). Version: 1
 
 ## 1. Evidence base
 What the model was derived from: number of existing clients analysed, which
@@ -30,6 +30,8 @@ written exactly as in `team[].segments.industries` in config.json (TODO: list
 them). `country` is where the contact sits.
 
 ## 3. Decision Making Unit (people)
+Mark exactly one role "yes" under Approach first, and put the same role in `dmu.approach_first` in config.json.
+
 | Role in the deal | Typical titles (and Arabic / local equivalents) | Seniority | What they care about | Approach first? |
 |---|---|---|---|---|
 | economic_buyer | TODO | | | |
@@ -41,6 +43,7 @@ them). `country` is where the contact sits.
 
 Title keywords to search: TODO
 Title keywords to exclude (interns, students, assistants, consultants...): TODO
+(One line, comma-separated, the same words as `dmu.exclude_title_keywords` in config.json; `validate` compares them.)
 Roles that are delivered as leads (must equal `dmu.deliverable_roles` in config.json): TODO
 Contacts to deliver per account (must equal `dedupe.max_contacts_per_account`): TODO (default 2; the role marked "approach first", then the economic buyer)
 
@@ -49,7 +52,7 @@ Hard exclusions disqualify a company outright. Soft exclusions lower priority.
 
 | Type | Rule name (goes in a candidate's `anti_icp` list) | Rule | Why |
 |---|---|---|---|
-| hard | TODO_rule_name | TODO | TODO |
+| hard | TODO_rule_name (or `must_have:<criterion id>` when the rule is held as a must-have) | TODO | TODO |
 | soft | | TODO | TODO |
 
 Always excluded, whatever the fit: existing clients, open deals, competitors,

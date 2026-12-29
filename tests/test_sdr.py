@@ -8,7 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "skills", "ai-sdr", "scripts"))
@@ -17,11 +17,11 @@ import sdr  # noqa: E402
 DAY = dt.date(2026, 3, 10)  # a Tuesday
 
 
-def run(*argv):
-    buf = io.StringIO()
-    with redirect_stdout(buf):
+def run(*argv, full=False):
+    buf, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(buf), redirect_stderr(err):
         code = sdr.main(list(argv))
-    return code, buf.getvalue()
+    return (code, buf.getvalue(), err.getvalue()) if full else (code, buf.getvalue())
 
 
 def candidate(**over):
@@ -52,6 +52,8 @@ class Base(unittest.TestCase):
         self.cfg["company"]["name"] = "Test Co"
         self.cfg["locale"]["language"] = "en"
         self.cfg["crm"]["system"] = "hubspot"
+        self.cfg["tools"]["company_search"] = ["web search"]
+        self.cfg["setup"]["steps"] = {k: True for k in sdr.SETUP_STEPS}
         self.cfg["team"] = [
             {"name": "Omar", "email": "omar@test.co", "weight": 1, "active": True,
              "segments": {"countries": [], "industries": [], "tiers": []}},
@@ -186,8 +188,13 @@ class Dedupe(Base):
         people = [candidate(contact_name=f"Person {i}", email=f"p{i}@acme-logistics.com",
                             linkedin_url=f"linkedin.com/in/p{i}") for i in range(3)]
         kept, why = self.reasons(people + [dict(people[0])])
-        self.assertEqual(len(kept), 2)
-        self.assertEqual(sorted(why), ["account_cap", "duplicate_in_batch"])
+        self.assertEqual(len(kept), 3)  # the per-company cap is settled after scoring
+        self.assertEqual(why, ["duplicate_in_batch"])
+        self.assertEqual({k["_slots"] for k in kept}, {2})
+        self.ledger([{"date": "2026-03-05", "lead_id": f"old{i}", "tier": "warm",
+                      "domain": "acme-logistics.com", "contact_name": f"Old {i}"} for i in range(2)])
+        kept, why = self.reasons(people)
+        self.assertEqual((kept, set(why)), ([], {"account_cap"}))
 
     def test_no_identity(self):
         _, why = self.reasons([{"contact_name": "Nobody"}])
@@ -357,7 +364,7 @@ class EndToEnd(Base):
         self.assertEqual(nxt["summary"]["hot_shortfall"], 1)
 
         _, report = run("report", "-w", self.ws, "--date", "2026-03-01")
-        self.assertIn("Sara Hassan, Chief Operating Officer @ Acme Logistics LLC", report)
+        self.assertIn("**[Hot] Sara Hassan, Chief Operating Officer @ Acme Logistics LLC**", report)
         self.assertIn("| Hot | 1 | 1 | 22 | 1 | 21 |", report)
         self.assertIn("Dropped, by reason: excluded_client 1, failed_must_have 1", report)
         self.assertTrue(os.path.exists(os.path.join(self.ws, "reports", "2026-03-01.md")))
@@ -534,11 +541,87 @@ class FieldLessons(Base):
         self.assertEqual(reopened["contact_slots_left"], 1)
 
     def test_no_credits_for_a_company_that_cannot_reach_warm(self):
-        weak = company(signals=[], fit={"industry": True, "company_size": None, "geography": True,
+        weak = company(signals=[], fit={"industry": True, "company_size": True, "geography": True,
                                         "business_model": False, "pain_evidence": False})
+        self.cfg["scoring"]["tiers"]["warm"]["min_score"] = 60
+        self.save_cfg()
         short = self.shortlist([weak])
         self.assertEqual(short["enrich_these"], [])
         self.assertIn("cannot_reach_warm", short["dropped"][0]["reason"])
+        # unknowns that could still make it Warm are a reason to check, not to shelve
+        maybe = company(company="Maybe Co", domain="maybe.com", signals=[],
+                        fit={"industry": True, "geography": True})
+        short = self.shortlist([maybe])
+        self.assertEqual(len(short["enrich_these"]), 1)
+        self.assertTrue(any(f.startswith("needs_fit_check:") for f in short["enrich_these"][0]["flags"]))
+
+    def test_best_people_per_company_whatever_the_input_order(self):
+        self.cfg["dedupe"]["max_contacts_per_account"] = 2
+        self.cfg["dmu"]["approach_first"] = "champion"
+        self.save_cfg()
+        intern = candidate(contact_name="Nour", title="Operations Intern", dmu_role="user",
+                           email="n@acme-logistics.com", linkedin_url="linkedin.com/in/n")
+        champ = candidate(contact_name="Youssef", title="Fleet Manager", dmu_role="champion",
+                          email="y@acme-logistics.com", linkedin_url="linkedin.com/in/y", signals=[])
+        champ2 = candidate(contact_name="Hoda", title="Dispatch Lead", dmu_role="champion",
+                           email="h@acme-logistics.com", linkedin_url="linkedin.com/in/h", signals=[])
+        buyer = candidate(contact_name="Dina", signals=[])
+        result = self.pipeline([intern, champ2, champ, buyer])
+        self.assertEqual(sorted(l["contact_name"] for l in result["deliver"]), ["Dina", "Hoda"])
+        reasons = {d["contact_name"]: d["reason"].split(":")[0] for d in result["dropped"]}
+        self.assertEqual(reasons, {"Nour": "disqualified", "Youssef": "account_cap"})
+
+    def test_precheck_says_who_is_worth_a_credit_and_writes_nothing(self):
+        self.exclusions([{"type": "dnc", "email": "hany@acme-logistics.com"}])
+        bare = dict(email="", email_status="")
+        people = [candidate(contact_name="Hany Mahmoud", linkedin_url="linkedin.com/in/hm", **bare),
+                  candidate(contact_name="Dina", linkedin_url="linkedin.com/in/d", **bare),
+                  candidate(company="Weak", domain="weak.com", contact_name="W", linkedin_url="",
+                            signals=[], fit={"industry": True, "geography": True, "company_size": True},
+                            **bare)]
+        self.cfg["scoring"]["tiers"]["warm"]["min_score"] = 60
+        self.save_cfg()
+        path = self.write_json("people.json", people)
+        before = sorted(os.listdir(self.ws))
+        out = json.loads(run("precheck", "-w", self.ws, "--in", path, "--date", "2026-03-10")[1])
+        self.assertEqual([p["contact_name"] for p in out["reveal_in_this_order"]], ["Dina"])
+        why = {d["contact_name"]: d["reason"].split(":")[0] for d in out["do_not_reveal"]}
+        self.assertEqual(why, {"Hany Mahmoud": "excluded_dnc_probable", "W": "cannot_reach_warm"})
+        self.assertEqual(sorted(os.listdir(self.ws)), before)
+
+    def test_only_a_labelled_direct_line_makes_a_lead_reachable(self):
+        base = dict(email="", email_status="", phone="+966 50 000 0002")
+        untyped = sdr.score_candidate(self.cfg, candidate(**base), DAY)
+        self.assertEqual(untyped["tier"], "warm")
+        self.assertIn("phone_type_unknown_not_counted_as_direct", untyped["flags"])
+        self.assertEqual(sdr.score_candidate(self.cfg, candidate(phone_type="mobile", **base), DAY)["tier"],
+                         "hot")
+        doubt = sdr.score_candidate(self.cfg, candidate(contact_unconfirmed=True), DAY)
+        self.assertEqual(doubt["tier"], "warm")
+        self.assertIn("not_hot_because:contact_unconfirmed", doubt["flags"])
+
+    def test_older_ledger_is_upgraded_and_commit_can_be_repeated(self):
+        old_fields = [f for f in sdr.LEDGER_FIELDS if f != "opener"]
+        with open(os.path.join(self.ws, "ledger.csv"), "w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=old_fields)
+            writer.writeheader()
+            writer.writerow({"date": "2026-03-03", "lead_id": "old1", "tier": "warm", "company": "Old Co",
+                             "domain": "old.com", "contact_name": "Old Lead", "why_now": "kept"})
+        result = self.pipeline([candidate()])
+        result["deliver"][0].update(crm_status="synced", opener="Hello", handoff_note="Careful: see flag")
+        result.update(credits_used={"hunter": 5}, balances={"hunter": 35})
+        path = self.write_json("result.json", result)
+        for _ in range(2):
+            run("commit", "-w", self.ws, "--in", path, "--date", "2026-03-10")
+        ledger = sdr.load_ledger(self.ws)
+        self.assertEqual([(r["contact_name"], r["why_now"] != "", r.get("opener")) for r in ledger],
+                         [("Old Lead", True, ""), ("Sara Hassan", True, "Hello")])
+        self.assertEqual(sdr.compute_quota(self.cfg, ledger, DAY)["tiers"]["hot"]["delivered_today"], 1)
+        _, report = run("report", "-w", self.ws, "--date", "2026-03-10")
+        self.assertIn("hunter (5 used, 35 left)", report)
+        self.assertIn("### Omar: 1 Hot, 0 Warm", report)
+        self.assertIn("- Note: Careful: see flag", report)
+        self.assertIn("sara@acme-logistics.com (verified) |", report)
 
     def test_near_miss_says_why(self):
         self.cfg["scoring"]["tiers"]["hot"]["min_score"] = 90
@@ -567,6 +650,9 @@ class FieldLessons(Base):
                  dict(candidate(company="C", domain="c.com", country="EG", routing_country="Saudi"),
                       tier="warm", score=58),
                  dict(candidate(company="D", domain="d.com", country="مصر"), tier="warm", score=57)]
+        owners = [l["owner"] for l in sdr.assign(self.cfg, [], [dict(l) for l in leads], DAY)]
+        self.assertEqual(owners, ["Laila", "Laila", "Omar", "Omar"])  # routed by where the contact sits
+        self.cfg["routing"]["route_by"] = "trigger_country"
         owners = [l["owner"] for l in sdr.assign(self.cfg, [], leads, DAY)]
         self.assertEqual(owners, ["Laila", "Laila", "Laila", "Omar"])
 
@@ -587,7 +673,10 @@ class FieldLessons(Base):
         self.assertEqual(april["tiers"]["hot"]["monthly_goal"], 23)
 
     def test_validate_knows_setup_is_not_finished(self):
-        self.cfg["storage"]["workspace_location"] = self.ws
+        self.cfg["storage"]["workspace_location"] = "/home/someone/ai-sdr"
+        self.cfg["setup"] = {"steps": {k: False for k in sdr.SETUP_STEPS},
+                             "open_items": ["tools: connect an email finder"]}
+        self.cfg["tools"]["company_search"] = []
         self.save_cfg()
         code, out = run("validate", "-w", self.ws)
         report = json.loads(out)
@@ -595,16 +684,78 @@ class FieldLessons(Base):
         self.assertFalse(report["ready_for_daily_run"])
         self.assertEqual(report["setup_incomplete"][0], "brief")
         self.assertTrue(any("nowhere to look" in w for w in report["warnings"]))
+        # every flag true is still not ready while there is nowhere to look
         for step in self.cfg["setup"]["steps"]:
             self.cfg["setup"]["steps"][step] = step != "schedule"
         self.save_cfg()
         report = json.loads(run("validate", "-w", self.ws)[1])
+        self.assertFalse(report["ready_for_daily_run"])
+        self.assertIn("nowhere to look", report["not_ready_because"][0])
+        self.assertEqual(report["open_items"], ["tools: connect an email finder"])
+        code, _, err = run("commit", "-w", self.ws, "--in", self.write_json("r.json", {"deliver": []}),
+                           full=True)
+        self.assertEqual(code, 2)
+        self.assertIn("not ready", err)
+        self.cfg["tools"]["company_search"] = ["web search"]
+        self.save_cfg()
+        report = json.loads(run("validate", "-w", self.ws)[1])
         self.assertTrue(report["ready_for_daily_run"])
         self.assertEqual(report["setup_incomplete"], ["schedule"])
+        self.assertEqual(len(report["open_items"]), 1)
+
+    def test_validate_catches_what_a_person_would_miss(self):
+        self.cfg["locale"]["language"] = "Klingon"
+        self.cfg["storage"]["workspace_location"] = "/tmp/session/scratchpad/ws"
+        self.cfg["dmu"]["exclude_title_keywords"] = ["intern", "trainee"]
+        self.save_cfg()
+        path = os.path.join(self.ws, "icp.md")
+        text = open(path, encoding="utf-8").read().replace(
+            "Title keywords to exclude (interns, students, assistants, consultants...): TODO",
+            "Title keywords to exclude (interns, students, assistants, consultants...): intern, consultant")
+        open(path, "w", encoding="utf-8").write(text + "\n- Pricing model: OPEN: asked, not answered\n")
+        with open(os.path.join(self.ws, "ledger.csv"), "w", encoding="utf-8") as fh:
+            fh.write("name,company\nx,y\n")
+        code, out = run("validate", "-w", self.ws)
+        report = json.loads(out)
+        text = " | ".join(report["warnings"])
+        for needle in ("not recognised", "temporary folder", "['consultant']", "['trainee']", "marked OPEN:"):
+            self.assertIn(needle, text)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("not a ledger" in e for e in report["errors"]))
+
+    def test_report_language(self):
+        self.assertEqual([sdr.language_key(v) for v in
+                          ("", "en", "English", "ar-EG", "Egyptian Arabic", "عربي مصري", "ar", "ar-SA",
+                           "Gulf Arabic", "Klingon")],
+                         ["en", "en", "en", "ar", "ar", "ar", "ar_std", "ar_std", "ar_std", None])
+        self.assertEqual(set(sdr.LABELS["en"]), set(sdr.LABELS["ar"]))
+
+    def test_simulate_finds_cliff_edges_and_writes_nothing(self):
+        before = sorted(os.listdir(self.ws))
+        out = json.loads(run("simulate", "-w", self.ws, "--date", "2026-03-10")[1])
+        self.assertEqual(out["cases"][0]["tier"], "hot")
+        self.assertTrue(any("alone cannot make" in f for f in out["findings"]))
+        self.assertEqual(sorted(os.listdir(self.ws)), before)
+
+    def test_every_hard_reason_is_reported(self):
+        both = company(fit={"industry": True, "company_size": False, "geography": True},
+                       anti_icp=["too_small"])
+        reason = self.shortlist([both])["dropped"][0]["reason"]
+        self.assertIn("anti_icp:too_small", reason)
+        self.assertIn("failed_must_have:company_size", reason)
+
+    def test_a_script_fault_is_one_readable_line(self):
+        path = self.write_json("bad.json", [{"company": "X", "domain": "x.com", "fit": "yes"}])
+        code, _, err = run("pipeline", "-w", self.ws, "--in", path, full=True)
+        self.assertIn(code, (2, 3))
+        self.assertNotIn("Traceback", err)
+
+    def test_init_creates_the_lead_sheet_header(self):
+        self.assertEqual(sdr.csv_header(os.path.join(self.ws, "lead-sheet.csv")), sdr.SHEET_FIELDS)
 
     def test_without_a_crm_leads_go_to_a_sheet_with_the_handoff(self):
         self.cfg["crm"]["system"] = ""
-        self.cfg["locale"]["language"] = "ar"
+        self.cfg["locale"]["language"] = "ar-EG"
         self.save_cfg()
         result = self.pipeline([candidate()])
         lead = result["deliver"][0]

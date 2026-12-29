@@ -11,6 +11,9 @@ Setup step 7. Do this only after a pilot run the user was happy with.
 
 ## The pilot
 
+Setup steps 1 to 6 must be done first: `shortlist` and `commit` refuse to
+run otherwise, and `validate` says which step is open.
+
 Run the whole daily procedure once, interactively, for five to ten leads
 (`pipeline --ignore-quota` is useful here). Show the user the leads before
 writing them to the CRM and ask, for each one they would reject, why. Typical
@@ -74,7 +77,9 @@ Send the report to: <channel or address>
 ```
 
 Do not hand over or schedule this prompt until `validate` reports
-`ready_for_daily_run: true`.
+`ready_for_daily_run: true`. This comes before everything in "Creating the
+schedule": on a workspace that is not ready, give the user the list of open
+items instead of a prompt.
 
 If the skill is not installed where the schedule runs, add the location of
 its files (for example the repository URL) so the run can read `SKILL.md`
@@ -101,12 +106,21 @@ Monday to Friday it is `30 7 * * 1-5`.
 
 Record in `config.json` `schedule`: the time, the cron expression, the
 platform, and the task's id or name so it can be found, paused or changed
-later. Set `goals.start_date` to the first scheduled day, then set
+later. `schedule.time` and `schedule.cron` hold the plan and may be filled
+before anything is scheduled; `schedule.task_reference` is filled only when
+the task really exists, and an empty one means "not scheduled yet". Set
+`goals.start_date` to the first scheduled day, then set
 `setup.steps.schedule` to true.
 
-If the assistant cannot schedule anything in the current environment, say so
-plainly, give the user the filled-in prompt, and explain the one-click
-alternative: opening a chat each morning and sending "run today's leads".
+To tell the user the daily numbers before a start date exists, run
+`quota --date <a working day early next month>` and read `typical_per_day`;
+today's `target_today` describes a month already under way.
+
+If the workspace is ready but the assistant cannot schedule anything in the
+current environment, say so plainly, give the user the filled-in prompt, and
+explain the one-click alternative: opening a chat each morning and sending
+"run today's leads". Leave `setup.steps.schedule` false and write the plan as
+an open item.
 
 ## After it is live
 

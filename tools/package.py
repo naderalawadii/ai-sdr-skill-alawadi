@@ -100,7 +100,8 @@ def build_prompt():
         parts += ["", f"## Template: {name}", "", "````" + fence, body, "````"]
     parts += ["", "## Template: exclusions.csv", "", "`" + read("assets", "templates", "exclusions.csv") + "`",
               "", "## Template: ledger.csv", "", "`" + read("assets", "templates", "ledger.csv") + "`",
-              "", "## Template: outcomes.csv", "", "`" + read("assets", "templates", "outcomes.csv") + "`"]
+              "", "## Template: outcomes.csv", "", "`" + read("assets", "templates", "outcomes.csv") + "`",
+              "", "## Template: lead-sheet.csv", "", "`" + read("assets", "templates", "lead-sheet.csv") + "`"]
     return "\n".join(parts) + "\n"
 
 

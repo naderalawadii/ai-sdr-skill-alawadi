@@ -146,5 +146,5 @@ Read the attached ai-sdr-prompt.md in full and act as my AI SDR. Start the setup
 
 ## Updating and removing
 
-- **Update:** download the new `ai-sdr.zip` and upload it in place of the old one. In Claude Code: `/plugin update ai-sdr`. Your workspace data is not affected.
+- **Update:** download the new `ai-sdr.zip` and upload it in place of the old one. In Claude Code: `claude plugin marketplace update ai-sdr-skill`, then `claude plugin update ai-sdr@ai-sdr-skill`. Your workspace data is not affected.
 - **Remove:** delete the skill on the Skills page. Your workspace (ICP and ledger) stays with you.

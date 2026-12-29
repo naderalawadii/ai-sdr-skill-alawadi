@@ -259,7 +259,7 @@ skills/ai-sdr/
     scoring.md             the data format and every scoring rule
     review-and-tuning.md   learning from what sales did with the leads
     compliance.md          privacy and outreach rules by market
-  scripts/sdr.py           quota, dedupe, scoring, routing, audit, ledger, report, stats
+  scripts/sdr.py           quota, dedupe, scoring, precheck, routing, audit, ledger, report, stats
   assets/templates/        workspace templates
 dist/ai-sdr.zip            the skill, ready to upload
 dist/ai-sdr-prompt.md      the skill as one file, for any LLM

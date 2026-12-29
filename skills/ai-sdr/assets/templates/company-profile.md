@@ -2,7 +2,8 @@
 
 > The agent's knowledge base about the seller. Written once in setup, updated
 > whenever the offer changes. Replace every TODO. Mark anything the user did
-> not confirm as "(assumed)" so it is easy to correct later.
+> not confirm as "(assumed)", and anything they were asked and did not answer
+> as "OPEN: <the question>", so both are easy to find later.
 
 ## Who we are
 - Company: TODO

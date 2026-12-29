@@ -53,7 +53,10 @@ For each, decide **must have** or **nice to have**. Keep must-haves to three
 or four; every extra one shrinks the reachable market sharply. Then check the
 market is large enough for the goals: run the firmographic filters in a
 company search tool and note the count in `icp.md`. As a rule of thumb the
-reachable pool should be at least ten times the annual lead goal.
+pool of companies should be at least ten times the number of companies a
+year of goals will use up (annual lead goal divided by contacts per account).
+With no search tool connected yet, skip the count and add the open item
+`targeting_approved: market count once a company search tool is connected`.
 
 Rank segments. If two kinds of customer buy for different reasons, they are
 two segments with their own triggers and message, and the daily run should
@@ -90,14 +93,19 @@ Practical points:
 - **Decide who to approach first**, and mark exactly one role "approach
   first" in `icp.md`: the champion when the pain is felt below the budget
   holder and the sale needs an internal push, the economic buyer when the
-  company is small or the purchase is the buyer's own call. A daily run looks
-  for that role first and the economic buyer second.
+  company is small or the purchase is the buyer's own call. Put the same role
+  in `dmu.approach_first`. A daily run looks for that role first and the
+  economic buyer second, and when a company has more qualified people than
+  `dedupe.max_contacts_per_account`, that order decides who is kept.
 - **Decide contacts per account.** Default two. Set
   `dedupe.max_contacts_per_account` and write the same number in `icp.md`.
 - **Decide which roles are leads at all** (`dmu.deliverable_roles`). People in
   the other roles are not delivered; they are context for the note.
 - **One role per person.** When someone is both champion and decision maker,
-  record the more senior role.
+  record the more senior role: economic buyer, then decision maker, then
+  champion. When the user names only who signs and who pushes, the signer is
+  the economic buyer, the pusher is the champion, and the decision-maker row
+  says "same person as the economic buyer" until the user says otherwise.
 - The roles listed under `scoring.tiers.hot.roles` are the only ones that can
   make a lead Hot.
 
@@ -177,15 +185,24 @@ The model has to be mirrored into scoring, with matching ids:
   are context for the note, not leads. The number of contacts per company
   goes in `dedupe.max_contacts_per_account`; write the same number in
   `icp.md`.
-- Remove from `scoring.timing.signals` any signal that no connected tool can
-  observe (the template ships `inbound_interest` and `website_visit`, which
-  need first-party data). List them in `icp.md` as "not active yet" so they
-  can be switched on when the tool is connected.
+- Keep in `scoring.timing.signals` only the signals something can observe.
+  Web search counts: news, careers pages and company sites cover funding,
+  expansion, leadership changes, hiring and public statements, so those stay
+  even before any tool is connected. Remove the ones that need data nobody
+  has: the template ships `inbound_interest` and `website_visit`, which need
+  first-party data, and technology signals need a technographic tool. List
+  what you removed in `icp.md` as "not active yet", and revisit the list
+  after step 5.
 - Give every hard Anti-ICP rule a short name in `icp.md` (for example
   `ride_hailing_platform`); that name is what goes in a candidate's
   `anti_icp` list. Use an `anti_icp` name for "never, whatever else is true",
   and a must-have criterion for "required, and may be unknown at first". Do
-  not encode the same rule both ways.
+  not encode the same rule both ways: when a hard rule is held as a must-have
+  ("under 50 employees" as `company_size`), write `must_have:<criterion id>`
+  in its Rule name column.
+- The title keywords on the "Title keywords to exclude" line of `icp.md` and
+  the list in `dmu.exclude_title_keywords` must be the same words; `validate`
+  compares them.
 - `validate` warns when an id scored in `config.json` is not explained in
   `icp.md`. Keep the two in step.
 - Then set `"_template": false` and run `validate`.
@@ -210,8 +227,15 @@ file:
 7. Two or three real example companies that match, as a sanity check. Run the
    exclusion check on them first.
 
-Ask what looks wrong rather than whether it looks right. Revise, record the
-approval date in `icp.md`, and move on.
+Items 6 and 7 need a search tool. If none is connected yet, say so, present
+the rest, and add them as open items; they do not hold up the approval.
+
+Ask what looks wrong rather than whether it looks right. Revise, and when the
+user says yes, record their name and the date on the approval line in
+`icp.md` and set `targeting_approved`. Approval is the user's yes to what
+they were shown; a later session must not ask for it again unless the model
+changes. Then mirror the model into `config.json` and run `simulate` (see
+"Check the thresholds against the weights" in `scoring.md`).
 
 ## Worked example
 

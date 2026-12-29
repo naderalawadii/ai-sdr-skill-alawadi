@@ -55,6 +55,8 @@ Field rules:
 
 - `fit`: keys are the criterion ids in `config.json` `scoring.fit.criteria`.
   `true` = confirmed, `false` = confirmed not, missing or `null` = unknown.
+  A tool that looked and answered "none" or "0" confirms `false`; a field the
+  tool left empty or `null` is unknown.
 - `anti_icp`: names of hard exclusion rules this company matches. Any entry
   disqualifies it.
 - `signals[].type`: an id from `scoring.timing.signals`. Each needs a
@@ -65,17 +67,26 @@ Field rules:
   `valid` and `deliverable` as **verified**; `accept_all`, `catch-all` and
   `risky` as **accept-all** (the server accepts any address, so it may still
   bounce); `invalid`, `undeliverable` and `not_found` as **no email**; and
-  anything else as **unverified**.
-- `phone_type`: `direct` or `mobile` for the person's own number;
-  `switchboard` for a main company line, which is kept for the note but
-  earns no points and does not make a lead reachable.
+  anything else as **unverified**. Results and the ledger carry one of
+  `verified`, `accept_all`, `unverified` or `not_found`.
+- `phone_type`: `direct` or `mobile` when the source says the number is the
+  person's own; `switchboard` for a main company line, which is kept for the
+  note but earns no points. Leave it out when the source does not say: the
+  number then earns its points but does not make the lead reachable for Hot,
+  and `audit` reminds you.
+- `contact_unconfirmed`: set to `true` when the signal is about a person (a
+  new COO was appointed) and you could not confirm that this contact is that
+  person. The lead keeps its points but cannot be Hot.
 - `dmu_role`: `economic_buyer`, `decision_maker`, `champion`,
   `technical_evaluator`, `user` or `blocker`. One role per person: when
   someone is both champion and decision maker, use the more senior role.
-- `country`: where the contact sits. Routing reads it, and understands common
-  spellings (Egypt, EG, مصر; Saudi Arabia, KSA, السعودية; UAE, and so on). Set
-  `routing_country` only when the lead should be routed by a different
-  country, for example where the trigger happened.
+- `country`: where the contact sits; when no source says, the country of
+  the company's head office. Routing reads it, and understands common
+  spellings (Egypt, EG, مصر; Saudi Arabia, KSA, السعودية; UAE, and so on).
+- `routing_country`: where the trigger happened, when that is a different
+  country. Always record it when you know it. It changes the owner only if
+  `routing.route_by` is `trigger_country`; otherwise the lead is routed by
+  `country` and carries a `routing_country_ignored` flag.
 - `sources`: the tools and pages that supplied a field on this record. A
   lookup that returned nothing is not a source.
 - `why_now`, `opener`, `handoff_note`: written by you after `pipeline`, on
@@ -103,7 +114,7 @@ earned.
   add up, capped at 30.
 
 **Reach (0 to 20).** Email: 12 if verified, 6 if accept-all, 2 if unverified.
-Direct phone: 5 (a switchboard number earns nothing). LinkedIn URL: 3.
+Phone: 5 (a switchboard number earns nothing). LinkedIn URL: 3.
 Capped at 20. A shared inbox (`info@`, `sales@`,
 `contact@` and similar) scores as unverified whatever the verifier says: it
 may be deliverable, but it does not reach this person.
@@ -116,31 +127,43 @@ Checked in this order:
    is `false`, the job title contains a keyword from
    `dmu.exclude_title_keywords` (matched on whole words, so "intern" does not
    catch "International"), or `dmu_role` is set and is not in
-   `dmu.deliverable_roles`. At the shortlist stage a company is also dropped
-   when fit plus timing plus the maximum reach would still be below Warm
-   (`cannot_reach_warm`).
+   `dmu.deliverable_roles`. Every reason that applies is listed. At the
+   shortlist stage a company is also dropped when it could not reach Warm
+   even with a perfect contact and every unknown criterion confirmed
+   (`cannot_reach_warm`). A company that reaches Warm only if its unknown
+   criteria turn out true stays in, flagged `needs_fit_check:<ids>`: check
+   those criteria from a second source before paying for its people.
 2. **Hot** if all of these hold:
    - score at least `tiers.hot.min_score` (default 75)
    - at least one fresh dated signal with a source
-   - reachable: a verified email or a direct phone number (an accept-all
-     email counts only if `accept_catch_all` is true)
+   - reachable: a verified email, or a phone number labelled `direct` or
+     `mobile` (an accept-all email counts only if `accept_catch_all` is true)
    - `dmu_role` is in `tiers.hot.roles`
    - no must-have criterion is unknown
+   - `contact_unconfirmed` is not set
 3. **Warm** if the score is at least `tiers.warm.min_score` (default 50) and
    there is at least one contact route (email, phone or LinkedIn URL).
 4. **Nurture** otherwise: recorded, not delivered, not counted.
 
 A Warm lead carries one `not_hot_because:` flag for each thing that kept it
 out of Hot: `score_73_of_75`, `no_fresh_signal`, `no_verified_contact`,
-`not_a_decision_role`, `unverified_must_have`. Those flags are the fastest way
-to see what to fix, and near misses on score are worth a line in the report.
+`not_a_decision_role`, `unverified_must_have`, `contact_unconfirmed`. Those
+flags are the fastest way to see what to fix, and near misses on score are
+worth a line in the report.
 
 **Check the thresholds against the weights.** After setting weights in setup,
-score three made-up leads with `pipeline --ignore-quota` on a scratch copy of
-the workspace: the ideal lead (should be Hot), a full-fit company with no
-trigger and only a LinkedIn URL (should be Warm if that is what the user
-calls Warm), and a partial fit (should be Nurture). If they land in the wrong
-tier, adjust the weights or thresholds before the pilot, not after.
+run `python scripts/sdr.py simulate -w <workspace>`. It scores made-up leads
+with the real config and writes nothing: the ideal lead, a full-fit company
+with each signal on its own and only a verified email, full fit with no
+signal, full fit minus each nice-to-have reached only through LinkedIn, and
+a company with nothing but the must-haves. Its `findings` name the cliff
+edges: a signal too weak to make an otherwise ideal lead Hot, a single
+missing nice-to-have that drops a lead below Warm, a must-haves-only company
+that one signal makes Hot. For each finding, either change the weights or
+thresholds, or show it to the user in plain words ("a company that matches
+everything but has no visible pain will not be delivered unless we find an
+email") and record that they accepted it in the `icp.md` change log. Do this
+before the pilot, not after.
 
 ## Duplicate rules
 
@@ -163,7 +186,11 @@ A candidate is dropped, with the reason, if:
 - it scored Nurture within `dedupe.nurture_recheck_days` (`recently_evaluated`)
 - it appears twice in today's batch (`duplicate_in_batch`)
 - the company already has `dedupe.max_contacts_per_account` delivered
-  contacts within `dedupe.account_cooldown_days` (`account_cap`)
+  contacts within `dedupe.account_cooldown_days`, or more people qualified
+  today than the slots left (`account_cap`). The cap is applied after
+  scoring, so the order of the input does not matter: Hot leads are kept
+  first, then one person per role before a second in the same role, in the
+  order `dmu.approach_first` (if set), `dmu.deliverable_roles`, then score.
 - it is a company-only record for a company with delivered contacts inside
   the cooldown, and it carries no sourced signal newer than the last delivery
   (`account_in_cooldown`). With a newer signal it comes back, marked with
@@ -205,8 +232,9 @@ Hot leads are assigned first, highest score first. For each lead:
 
 1. If the company already has an owner in the ledger, use that owner.
 2. Otherwise take the active reps whose `segments` match the lead's country
-   (`routing_country` if set), industry and tier (empty lists match anything)
-   and who are under `max_per_day`. Countries match across common spellings;
+   (`country`, or `routing_country` when `routing.route_by` is
+   `trigger_country`), industry and tier (empty lists match anything) and who
+   are under `max_per_day`. Countries match across common spellings;
    industries must be spelled the way `segments.industries` spells them.
 3. Among them, pick the one with the fewest leads of this tier this month
    divided by their `weight`.
@@ -226,7 +254,9 @@ signal, a lead now on the exclusion list, the same lead twice. Warnings
 (check): email domain differs from the company domain, personal or generic
 mailbox, no title, no `dmu_role`, no owner, no opener, another person at the
 company is do-not-contact, a signal source that is neither a link nor
-`tool:<name>`.
+`tool:<name>`, a phone with no `phone_type`, `contact_unconfirmed`, and a
+country outside `markets.countries` on a lead whose geography is marked
+true.
 
 ## Outcomes and stats
 
