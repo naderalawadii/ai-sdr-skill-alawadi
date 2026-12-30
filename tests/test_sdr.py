@@ -1451,6 +1451,24 @@ class Hardening(Base):
         self.assertIn("big.test", warnings[0].replace("shop.big.test", ""))
         self.assertNotIn("nile", warnings[0])
 
+    def test_empty_rows_a_spreadsheet_left_behind_are_not_kept_or_counted(self):
+        self.commit(self.pipeline([self.person(1)], "2026-03-10", "--ignore-quota"))
+        blank = "," * (len(sdr.SHEET_FIELDS) - 1) + "\n"
+        sheet = os.path.join(self.ws, "lead-sheet.csv")
+        with open(sheet, encoding="utf-8-sig") as fh:
+            saved = fh.read()
+        with open(sheet, "w", encoding="utf-8-sig") as fh:
+            fh.write(saved.replace("new,,", "new,called twice,") + blank * 3)
+        with open(os.path.join(self.ws, "exclusions.csv"), "w", encoding="utf-8") as fh:
+            fh.write("type,company,domain,email,contact_name,linkedin_url,note\n"
+                     "client,Big,big.test,,,,\n,,,,,,\n,,,,,,\n")
+        self.assertEqual(json.loads(run("validate", "-w", self.ws)[1])["errors"], [])
+        self.commit(self.pipeline([self.person(2)], "2026-03-11", "--ignore-quota"), "2026-03-11")
+        with open(sheet, encoding="utf-8-sig") as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 3)  # the header and two leads, nothing between them
+        self.assertIn("called twice", lines[1])
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")

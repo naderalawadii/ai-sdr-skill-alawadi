@@ -1361,7 +1361,8 @@ its header row, which is the exact column list.
 
 Reps may open and save the file in a spreadsheet: `commit` reads it back
 whatever separator or encoding the spreadsheet used and keeps their columns.
-It refuses to write only when the header row is gone. Text that a
+Empty rows a spreadsheet left behind are dropped. It refuses to write only
+when the header row is gone. Text that a
 spreadsheet would run as a formula (a cell starting with `=`, `+`, `-` or
 `@` that is not a phone number) is stored with a leading apostrophe.
 

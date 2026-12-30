@@ -412,11 +412,12 @@ def read_csv(path):
     if not os.path.exists(path):
         return []
     text = read_text(path)
-    return [
+    rows = [
         {k.strip().lower(): (v or "").strip() for k, v in row.items()
          if isinstance(k, str) and isinstance(v, (str, type(None)))}
         for row in csv.DictReader(io.StringIO(text, newline=""), delimiter=csv_delimiter(text))
     ]
+    return [row for row in rows if any(row.values())]  # a spreadsheet leaves empty rows behind
 
 
 def csv_header(path):
