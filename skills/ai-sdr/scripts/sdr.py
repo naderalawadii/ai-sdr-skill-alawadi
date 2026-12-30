@@ -966,6 +966,17 @@ def parent_domains(domain):
     return [".".join(parts[i:]) for i in range(max(1, len(parts) - 1))] if domain else []
 
 
+SECOND_LEVEL = {"co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "sch", "mil"}
+
+
+def base_domain(domain):
+    """The company's own domain as far as can be told without a suffix list: acme.test for
+    shop.acme.test, acme.com.eg for acme.com.eg."""
+    parts = str(domain or "").split(".")
+    keep = 3 if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in SECOND_LEVEL else 2
+    return ".".join(parts[-keep:])
+
+
 def is_source(value):
     """A link, or tool:<name>. "n/a", "unknown" or a sentence is not where a fact came from."""
     return bool(re.match(r"^(tool:\S+|(https?://)?[\w-]+(\.[\w-]+)+([/?#]\S*)?)$",
@@ -1886,6 +1897,16 @@ def cmd_validate(args):
     if header and not {"contact_name", "linkedin_url"} <= set(header):
         warnings.append("exclusions.csv has no contact_name / linkedin_url columns: add them so a "
                         "do-not-contact person can be recognised by name before their email is known")
+    narrow = sorted({norm_domain(part) for r in rows
+                     if not (str(r.get("type") or "").strip().lower() == "dnc" and any(
+                         r.get(k) for k in ("email", "contact_name", "linkedin_url")))
+                     for part in re.split(r"[\s,;|]+", str(r.get("domain") or ""))
+                     if norm_domain(part) and base_domain(norm_domain(part)) != norm_domain(part)})
+    if narrow:
+        warnings.append(f"{len(narrow)} exclusion row(s) list a subdomain (e.g. {narrow[0]}): only "
+                        f"that subdomain is protected, not {base_domain(narrow[0])}. If the company "
+                        "owns the main domain, add a row for it; leave it when the main domain "
+                        "is a shared platform")
     if os.path.exists(ws_path(ws, "exclusions.csv")) and not rows:
         warnings.append("exclusions.csv is empty: existing clients are not protected from being prospected")
     no_domain = [r.get("company") for r in rows if r.get("company") and not r.get("domain")

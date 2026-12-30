@@ -1,7 +1,7 @@
 {
   "name": "ai-sdr",
   "description": "An AI Sales Development Rep: builds your ICP, DMU, Anti-ICP, trigger events and intent signals, then finds, verifies, scores and delivers qualified B2B leads to your CRM every day.",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "license": "MIT",
   "keywords": [
     "sales",

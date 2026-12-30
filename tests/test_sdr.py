@@ -1440,6 +1440,17 @@ class Hardening(Base):
         self.assertEqual(reasons, ["excluded_client", "excluded_dnc"])
         self.assertEqual([l["contact_name"] for l in result["deliver"]], ["Person 2"])
 
+    def test_validate_says_when_a_client_is_listed_by_a_subdomain_only(self):
+        self.exclusions([{"type": "client", "company": "Big", "domain": "shop.big.test"},
+                         {"type": "client", "company": "Nile", "domain": "nile.com.eg"},
+                         {"type": "client", "company": "Delta", "domain": "delta.test"}])
+        warnings = [w for w in json.loads(run("validate", "-w", self.ws)[1])["warnings"]
+                    if "subdomain" in w]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("shop.big.test", warnings[0])
+        self.assertIn("big.test", warnings[0].replace("shop.big.test", ""))
+        self.assertNotIn("nile", warnings[0])
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")

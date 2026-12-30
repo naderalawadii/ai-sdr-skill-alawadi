@@ -116,7 +116,10 @@ Then:
    confirm. Do not fill a domain from memory. Where a client is known under
    an Arabic name and an English one, or a group name and a brand, add a row
    for each. Several domains or addresses in one cell (`acme.test; acme.eg`,
-   as some CRM exports write them) are read as one entry each. If a CRM is connected, pull open deals and customers from it
+   as some CRM exports write them) are read as one entry each. A row that
+   lists a subdomain (`shop.acme.test`) protects that subdomain only:
+   `validate` warns, so add a row for the main domain when the company owns
+   it, and leave it when the main domain is a shared platform. If a CRM is connected, pull open deals and customers from it
    and tell the user how many rows were added.
 
 If the company is new and has no clients, say that the ICP will be built from
