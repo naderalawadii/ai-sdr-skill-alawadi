@@ -995,7 +995,13 @@ def build_exclusion_index(ws):
     """
     index = {"email": {}, "domain": {}, "name": {}, "linkedin": {}, "person": {},
              "dnc_locals": {}, "dnc_accounts": set(), "name_only": {}}
+    rows = []
     for row in read_exclusions(ws):
+        # one cell holding two domains or two addresses ("acme.test; acme.eg") is a row for each
+        cells = [[part for part in re.split(r"[\s,;|]+", str(row.get(key) or "")) if part] or [""]
+                 for key in ("domain", "email")]
+        rows += [dict(row, domain=domain, email=email) for domain in cells[0] for email in cells[1]]
+    for row in rows:
         kind = str(row.get("type") or "excluded").strip().lower()
         email = norm_email(row.get("email"))
         domain = norm_domain(row.get("domain")) or (

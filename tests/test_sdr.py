@@ -1428,6 +1428,18 @@ class Hardening(Base):
         self.assertIn("10/03/2026", " ".join(out["errors"]))
         self.assertIn("YYYY-MM-DD", " ".join(out["errors"]))
 
+    def test_two_domains_or_addresses_in_one_exclusion_cell_all_protect(self):
+        path = os.path.join(self.ws, "exclusions.csv")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("type,company,domain,email,contact_name,linkedin_url,note\n"
+                     'client,Big,"big.test, acme-logistics.test",,,,\n'
+                     "dnc,,,mona@co2.test; p@co3.test,,,\n")
+        result = self.pipeline([candidate(), self.person(2), self.person(3)], "2026-03-10",
+                               "--ignore-quota")
+        reasons = sorted(d["reason"].split(":")[0] for d in result["dropped"])
+        self.assertEqual(reasons, ["excluded_client", "excluded_dnc"])
+        self.assertEqual([l["contact_name"] for l in result["deliver"]], ["Person 2"])
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")
