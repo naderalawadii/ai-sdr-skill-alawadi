@@ -1,6 +1,11 @@
 {
   "name": "ai-sdr-skill",
-  "owner": {"name": "naderalawadii"},
+  "owner": {
+    "name": "naderalawadii"
+  },
+  "metadata": {
+    "description": "The AI SDR skill: builds your targeting model and delivers qualified B2B leads to your CRM every day."
+  },
   "plugins": [
     {
       "name": "ai-sdr",
