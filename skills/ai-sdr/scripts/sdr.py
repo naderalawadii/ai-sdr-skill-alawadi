@@ -2530,15 +2530,24 @@ def _commit(args):
                     status="new", rep_notes="", outcome="")
 
     rows, sheet, retry, skipped, amended, unconfirmed = [], [], [], 0, {}, 0
-    on_sheet = set() if crm else {r.get("lead_id") for r in read_csv(ws_path(ws, "lead-sheet.csv"))}
+    def sheet_keys(record):
+        """What says a sheet row is this person, also after a spreadsheet rewrote its lead_id."""
+        return {k for k in (record.get("lead_id"), norm_email(record.get("email")),
+                            norm_linkedin(record.get("linkedin_url")),
+                            person_key(record.get("contact_name"), norm_company(record.get("company"))))
+                if k}
+
+    on_sheet = set()
+    for row in [] if crm else read_csv(ws_path(ws, "lead-sheet.csv")):
+        on_sheet |= sheet_keys(row)
     for lead in data.get("deliver") or []:
         lid = lead.get("lead_id") or lead_id(lead)
         lead["tier"] = str(lead.get("tier") or "").strip().lower()
         status = str(lead.get("crm_status") or "").lower()
-        if not crm and lid in delivered_today and lid not in on_sheet:
+        if not crm and lid in delivered_today and not ({lid} | sheet_keys(lead)) & on_sheet:
             # an earlier commit wrote the ledger and stopped before the lead sheet
             sheet.append(sheet_row(lead))
-            on_sheet.add(lid)
+            on_sheet |= {lid} | sheet_keys(lead)
         if lid in known:
             skipped += 1
             # delivered earlier today: later wording replaces the earlier wording

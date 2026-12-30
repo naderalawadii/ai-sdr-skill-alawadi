@@ -203,7 +203,9 @@ its header row, which is the exact column list.
 
 Reps may open and save the file in a spreadsheet: `commit` reads it back
 whatever separator or encoding the spreadsheet used and keeps their columns.
-Empty rows a spreadsheet left behind are dropped. It refuses to write only
+Empty rows a spreadsheet left behind are dropped, and a row whose `lead_id`
+the spreadsheet turned into a number is still recognised by its email,
+profile or name, so it is not written a second time. It refuses to write only
 when the header row is gone. Text that a
 spreadsheet would run as a formula (a cell starting with `=`, `+`, `-` or
 `@` that is not a phone number) is stored with a leading apostrophe.

@@ -1469,6 +1469,19 @@ class Hardening(Base):
         self.assertEqual(len(lines), 3)  # the header and two leads, nothing between them
         self.assertIn("called twice", lines[1])
 
+    def test_a_lead_id_a_spreadsheet_turned_into_a_number_is_not_a_new_row(self):
+        result = self.pipeline([self.person(1)], "2026-03-10", "--ignore-quota")
+        self.commit(result)
+        sheet = os.path.join(self.ws, "lead-sheet.csv")
+        with open(sheet, encoding="utf-8-sig") as fh:
+            saved = fh.read()
+        lid = result["deliver"][0]["lead_id"]
+        with open(sheet, "w", encoding="utf-8-sig") as fh:
+            fh.write(saved.replace(lid, "1.23457E+11").replace("new,,", "new,meeting booked,"))
+        self.commit(result)  # the same day's result committed again
+        rows = sdr.read_csv(sheet)
+        self.assertEqual([r["rep_notes"] for r in rows], ["meeting booked"])
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")
