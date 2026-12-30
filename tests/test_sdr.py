@@ -1410,6 +1410,24 @@ class Hardening(Base):
         then = sdr.compute_quota(self.cfg, sdr.load_ledger(self.ws), DAY)
         self.assertEqual(then["tiers"]["hot"]["delivered_this_month"], 1)
 
+    def test_a_ledger_whose_dates_a_spreadsheet_rewrote_stops_the_run(self):
+        self.commit(self.pipeline([self.person(1)], "2026-03-10", "--ignore-quota"))
+        path = os.path.join(self.ws, "ledger.csv")
+        with open(path, encoding="utf-8") as fh:
+            saved = fh.read()
+        with open(path, "w", encoding="utf-8") as fh:  # an empty row is not a damaged one
+            fh.write(saved + "," * (len(sdr.LEDGER_FIELDS) - 1) + "\n")
+        self.assertEqual(json.loads(run("validate", "-w", self.ws)[1])["errors"], [])
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(saved.replace("2026-03-10", "10/03/2026"))
+        # the month's count is lost without a word, so the next run would deliver the goal again
+        quota = sdr.compute_quota(self.cfg, sdr.load_ledger(self.ws), dt.date(2026, 3, 11))
+        self.assertEqual(quota["tiers"]["hot"]["delivered_this_month"], 0)
+        out = json.loads(run("validate", "-w", self.ws)[1])
+        self.assertFalse(out["ready_for_daily_run"])
+        self.assertIn("10/03/2026", " ".join(out["errors"]))
+        self.assertIn("YYYY-MM-DD", " ".join(out["errors"]))
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")

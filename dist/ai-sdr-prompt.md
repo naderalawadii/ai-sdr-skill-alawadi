@@ -2096,6 +2096,7 @@ the same way.
 | CRM write fails | See "When a write fails" in `crm-and-routing.md`. |
 | Code cannot be run | Apply `scoring.md` by hand and keep the ledger as a table. Say so in the report. |
 | A command prints `error: unexpected ...` | A script fault or a damaged file. Do not edit workspace files by hand to get past it. Run `validate`. If the failure is before `commit`: deliver nothing and report the line. If it is after `commit` (in `report`): the leads are delivered and recorded; write the report yourself from `result.json`, put the error line at the top, and stop. |
+| `validate` says ledger rows have a date that is not YYYY-MM-DD | A spreadsheet re-saved `ledger.csv` and rewrote the dates, so this month's deliveries are no longer counted. Deliver nothing. Restore the file from a backup, or write the `date` column back as YYYY-MM-DD when every row's day is certain (ask the user when a date such as 03/04/2026 could be read two ways), then run `validate` again. |
 | The run is close to its time or tool-call limit | Stop sourcing, finish scoring, deliver what is ready, commit, report. A partial run that is committed is better than a full run that is lost. |
 | Something looks wrong with the workspace (ledger empty or much smaller than the reports say, exclusions missing) | Deliver nothing and report it. A wrong ledger means duplicates and contacting clients. A ledger with rows but no past reports is not an alarm; reports may simply live elsewhere. |
 

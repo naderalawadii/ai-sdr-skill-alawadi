@@ -1803,9 +1803,19 @@ def cmd_validate(args):
             warnings.append("ledger.csv was written by an older version: the next commit upgrades "
                             "its columns automatically, nothing to do")
         try:
-            load_ledger(ws)
+            recorded = [r for r in load_ledger(ws) if any(r.values())]
         except Exception as exc:
+            recorded = []
             errors.append(f"ledger.csv cannot be read ({exc}): restore it from a backup")
+        undated = [r.get("date", "") for r in recorded if "date" in header and not (
+            re.fullmatch(r"\d{4}-\d{2}-\d{2}", r.get("date", "")) and parse_date(r.get("date")))]
+        if undated:
+            errors.append(f"ledger.csv: {len(undated)} of {len(recorded)} row(s) have a date that is "
+                          f"not YYYY-MM-DD (e.g. '{undated[0]}'), as happens when a spreadsheet "
+                          "re-saves the file. Those rows are not counted in this month's deliveries, "
+                          "so targets, pace and cooldowns would be wrong. Restore the file from a "
+                          "backup, or write the date column back as YYYY-MM-DD; do not run until "
+                          "it is fixed")
         if not (cfg.get("storage") or {}).get("workspace_location"):
             warnings.append("storage.workspace_location is empty: a scheduled run will not know where this workspace lives")
     texts = {}
