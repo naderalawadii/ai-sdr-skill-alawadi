@@ -1530,6 +1530,17 @@ class Hardening(Base):
         scored = sdr.score_candidate(self.cfg, candidate(), DAY)
         self.assertEqual(scored["breakdown"]["reach"], 0)
 
+    def test_one_signal_not_wrapped_in_a_list_still_counts(self):
+        signal = candidate()["signals"][0]
+        result = self.pipeline([candidate(signals=signal)], "2026-03-10", "--ignore-quota")
+        self.assertEqual(result["deliver"][0]["tier"], "hot")
+        text = self.pipeline([candidate(signals="raised a round")], "2026-03-10", "--ignore-quota")
+        self.assertIn("signals_is_not_a_list_ignored", text["deliver"][0]["flags"])
+
+    def test_credits_written_with_words_or_separators_are_counted(self):
+        self.assertEqual([sdr.as_number(v) for v in ("7 credits", "1,200", "2.5", "", "none", "-3")],
+                         [7, 1200, 2.5, 0, 0, -3])
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")

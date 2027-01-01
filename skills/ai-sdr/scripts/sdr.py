@@ -365,10 +365,8 @@ def as_number(value):
         return value
     if isinstance(value, dict):
         return sum(as_number(v) for v in value.values())
-    try:
-        return float(str(value).strip())
-    except ValueError:
-        return 0
+    found = re.search(r"-?\d[\d,]*(\.\d+)?", str(value))  # "7 credits", "1,200"
+    return float(found.group().replace(",", "")) if found else 0
 
 
 def norm_outcome(text):
@@ -499,6 +497,9 @@ def load_candidates(path):
     bad = [i for i, c in enumerate(data) if not isinstance(c, dict)]
     if bad:
         raise SdrError(f"input items must be objects; bad positions: {bad[:5]}")
+    for cand in data:
+        if isinstance(cand.get("signals"), dict):
+            cand["signals"] = [cand["signals"]]  # one signal, not wrapped in a list
     return data
 
 
@@ -1365,6 +1366,8 @@ def score_candidate(cfg, cand, day, stage="full"):
     signal_cfg = timing_cfg.get("signals") or {}
     timing_max = float(setting(timing_cfg, "max", 30))
     best, fresh, top, top_rank, counted, fresh_kinds = {}, False, None, None, set(), set()
+    if cand.get("signals") and not isinstance(cand["signals"], list):
+        flags.append("signals_is_not_a_list_ignored")
     for sig in cand.get("signals") or []:
         if not isinstance(sig, dict):
             continue

@@ -345,6 +345,7 @@ quote them in the report notes instead of guessing.
 | `stale_signal:<type>` | Dated outside its `window_days`; no points |
 | `signal_without_date_ignored`, `signal_without_source_ignored`, `signal_source_is_not_a_link_ignored`, `signal_dated_in_future_ignored` | The signal lacks what makes it checkable; no points |
 | `fit_is_not_an_object_ignored` | `fit` was not `{"criterion_id": true/false}`; fit scored as unknown |
+| `signals_is_not_a_list_ignored` | `signals` was text, not a list of objects; no timing points |
 | `generic_mailbox_not_counted_as_verified` | A shared or role mailbox; no email points |
 | `invalid_email_ignored`, `guessed_email_discarded` | The address failed verification or was built from a pattern; not kept |
 | `switchboard_phone_not_counted` | The number is a company line, not this person's |

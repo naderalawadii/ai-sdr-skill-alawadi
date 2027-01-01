@@ -3,7 +3,7 @@ name: ai-sdr
 description: Autonomous Sales Development Rep (SDR) for B2B lead generation. Interviews the user about their company, offers, case studies and existing client list; builds the ICP, DMU (buying committee), Anti-ICP, trigger events and intent signals; sets monthly Hot and Warm lead goals; recommends and connects prospecting tools, connectors/MCPs and the CRM; then runs a scheduled daily pipeline that finds, verifies, scores, de-duplicates and delivers qualified leads to the CRM and distributes them across the sales team. Use whenever the user wants to find leads or prospects, build or refine an ICP or buyer personas, set up prospecting or lead-gen automation, replace or support an SDR/BDR, fill the sales pipeline, enrich and qualify a lead list, route leads to reps, or run or schedule a daily lead run, including requests in Arabic (عايز leads، عملاء محتملين، بناء ICP، تشغيل الـ SDR), even if they never say "SDR".
 license: MIT
 metadata:
-  version: "1.4.8"
+  version: "1.4.9"
 ---
 
 # AI SDR
