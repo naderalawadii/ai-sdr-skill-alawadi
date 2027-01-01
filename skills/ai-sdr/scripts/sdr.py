@@ -1840,8 +1840,7 @@ def cmd_validate(args):
     for name in ("company-profile.md", "icp.md"):
         path = ws_path(ws, name)
         if os.path.exists(path):
-            with open(path, encoding="utf-8") as fh:
-                texts[name] = fh.read()
+            texts[name] = read_text(path)
             body = "\n".join(ln for ln in texts[name].splitlines() if not ln.lstrip().startswith(">"))
             if "TODO" in body:
                 flag = {"company-profile.md": "brief", "icp.md": "targeting_approved"}[name]
@@ -2741,8 +2740,7 @@ def cmd_report(args):
     # live in a notes file so regenerating the report never loses them.
     notes_path = ws_path(ws, "reports", f"{day.isoformat()}.notes.md")
     if os.path.exists(notes_path):
-        with open(notes_path, encoding="utf-8") as fh:
-            lines += [fh.read().strip(), ""]
+        lines += [read_text(notes_path).strip(), ""]
 
     # One section per owner: this is the digest each rep reads.
     extras = log.get("leads") or {}

@@ -1505,6 +1505,19 @@ class Hardening(Base):
         self.commit(morning)  # a wording correction
         self.assertEqual({b["lead_id"] for b in sdr.load_backlog(self.ws)}, held)
 
+    def test_notes_and_profile_files_are_read_whatever_saved_them(self):
+        self.commit(self.pipeline([self.person(1)], "2026-03-10", "--ignore-quota"))
+        for encoding in ("utf-16", "cp1256", "utf-8-sig"):
+            with open(os.path.join(self.ws, "reports", "2026-03-10.notes.md"), "wb") as fh:
+                fh.write("## ملخص اليوم".encode(encoding))
+            with open(os.path.join(self.ws, "icp.md"), "wb") as fh:
+                fh.write("# ICP\nشركات الشحن".encode(encoding))
+            code, out, err = run("report", "-w", self.ws, "--date", "2026-03-10", full=True)
+            self.assertEqual((code, err), (0, ""), encoding)
+            self.assertIn("\n## ملخص اليوم", out)
+            code, _, err = run("validate", "-w", self.ws, full=True)
+            self.assertEqual((code, err), (0, ""), encoding)
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")
