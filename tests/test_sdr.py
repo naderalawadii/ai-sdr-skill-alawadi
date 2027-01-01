@@ -1518,6 +1518,18 @@ class Hardening(Base):
             code, _, err = run("validate", "-w", self.ws, full=True)
             self.assertEqual((code, err), (0, ""), encoding)
 
+    def test_zero_in_the_config_means_zero(self):
+        self.cfg["team"][0]["weight"] = 0  # Omar takes no new accounts
+        self.cfg["dedupe"]["disqualified_recheck_days"] = 0
+        self.save_cfg()
+        result = self.pipeline([self.person(n) for n in range(4)], "2026-03-10", "--ignore-quota")
+        self.assertEqual({l["owner"] for l in result["deliver"]}, {"Laila"})
+        self.shortlist([{"company": "X", "domain": "x.test", "fit": {"industry": False}}])
+        self.assertEqual(sdr.load_state(self.ws, "seen.json")["x.test"]["until"], "2026-03-10")
+        self.cfg["scoring"]["reach"]["max"] = 0
+        scored = sdr.score_candidate(self.cfg, candidate(), DAY)
+        self.assertEqual(scored["breakdown"]["reach"], 0)
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")

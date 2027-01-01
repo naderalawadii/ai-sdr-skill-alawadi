@@ -1327,7 +1327,7 @@ def score_candidate(cfg, cand, day, stage="full"):
 
     # Fit: how closely the company matches the ICP.
     criteria = fit_cfg.get("criteria") or []
-    fit_max = float(fit_cfg.get("max") or 50)
+    fit_max = float(setting(fit_cfg, "max", 50))
     answers = cand.get("fit")
     if not isinstance(answers, dict):
         if answers:
@@ -1409,7 +1409,7 @@ def score_candidate(cfg, cand, day, stage="full"):
 
     # Reach: can a rep actually get hold of this person?
     reach_points_cfg = reach_cfg.get("points") or {}
-    reach_max = float(reach_cfg.get("max") or 20)
+    reach_max = float(setting(reach_cfg, "max", 20))
     email, state = email_state(cand)
     has_phone = countable_phone(cand)
     has_linkedin = bool(norm_linkedin(cand.get("linkedin_url")))
@@ -1438,8 +1438,8 @@ def score_candidate(cfg, cand, day, stage="full"):
 
     hot = tiers.get("hot") or {}
     warm = tiers.get("warm") or {}
-    hot_min = float(hot.get("min_score") or 75)
-    warm_min = float(warm.get("min_score") or 50)
+    hot_min = float(setting(hot, "min_score", 75))
+    warm_min = float(setting(warm, "min_score", 50))
     reachable = (state == "verified" or direct_phone(cand)
                  or (bool(hot.get("accept_catch_all")) and state == "accept_all"))
     if has_phone and not direct_phone(cand):
@@ -1585,7 +1585,8 @@ def assign(cfg, ledger, leads, day):
         if keep_owner and account_owner.get(account) in names:
             owner, why = account_owner[account], "same account as an earlier lead"
         else:
-            eligible = [r for r in team if rep_matches(cfg, r, lead)]
+            eligible = [r for r in team if rep_matches(cfg, r, lead)
+                        and float(setting(r, "weight", 1)) > 0]
             if lead.get("routing_country") and routing_country(cfg, lead) != lead["routing_country"]:
                 lead.setdefault("flags", []).append("routing_country_ignored:routing.route_by_is_contact_country")
             pool = [r for r in eligible
@@ -1593,7 +1594,7 @@ def assign(cfg, ledger, leads, day):
                     or today_load.get(r["name"], 0) < int(r["max_per_day"])]
             if pool:
                 rep = min(pool, key=lambda r: (
-                    load.get((r["name"], lead.get("tier")), 0) / float(r.get("weight") or 1),
+                    load.get((r["name"], lead.get("tier")), 0) / float(setting(r, "weight", 1)),
                     team.index(r)))
                 owner = rep["name"]
                 why = "balanced by tier and weight" + (
@@ -1988,7 +1989,7 @@ def cmd_shortlist(args):
         if account and is_company_only(cand):
             soft = any(f.startswith("cannot_reach_warm") for f in cand["flags"])
             days = int(setting(rules, "nurture_recheck_days", 30)) if soft else \
-                int(rules.get("disqualified_recheck_days") or 180)
+                int(setting(rules, "disqualified_recheck_days", 180))
             seen[account] = {"date": day.isoformat(), "reason": reason, "model": model_stamp(cfg),
                              "facts": facts_stamp(cand),
                              "until": (day + dt.timedelta(days=days)).isoformat()}
@@ -2157,7 +2158,7 @@ def cmd_precheck(args):
     ws = args.workspace
     day = today_for(cfg, args.date)
     quota = compute_quota(cfg, load_ledger(ws), day)
-    warm_min = float(((cfg.get("scoring") or {}).get("tiers") or {}).get("warm", {}).get("min_score") or 50)
+    warm_min = float(setting(((cfg.get("scoring") or {}).get("tiers") or {}).get("warm"), "min_score", 50))
     people = load_candidates(args.input)
     # Leads held from earlier runs are delivered first by pipeline, so they fill today's places too.
     fresh_ids = {lead_id(c) for c in people}

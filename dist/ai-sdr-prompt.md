@@ -1307,7 +1307,8 @@ may be a switchboard, an email could not be found and by which tool.
   match the `industry` you write on candidates, so agree the list in setup
   and write it in `icp.md`.
 - **Balance.** Among eligible reps, the lead goes to whoever has the fewest
-  leads of that tier this month relative to their `weight`. Hot leads are
+  leads of that tier this month relative to their `weight` (`0` means no new
+  accounts; they still get new contacts at companies they already own). Hot leads are
   assigned first, so they are spread evenly rather than piling on one person.
 - **Caps.** `max_per_day` stops a rep being flooded; `0` means no cap.
 - **Fallback.** If nobody is eligible, the lead goes to
