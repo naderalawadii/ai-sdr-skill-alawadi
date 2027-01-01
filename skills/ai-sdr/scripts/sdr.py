@@ -2040,6 +2040,7 @@ def cmd_pipeline(args):
     quota = compute_quota(cfg, ledger, day)
     candidates = load_candidates(args.input)
     backlog_used, held_ids = 0, set()
+    backlog_read = sorted({b.get("lead_id") or lead_id(b) for b in load_backlog(ws)})
     since = {lead_id(b): b.get("waiting_since") for b in load_backlog(ws) if b.get("waiting_since")}
     if not args.no_backlog:
         fresh_ids = {lead_id(c) for c in candidates}
@@ -2112,7 +2113,11 @@ def cmd_pipeline(args):
         except SdrError:
             written = {}
     for lead in deliver:
-        if str(lead.get("crm_status") or "").lower() in ("", "failed", "error"):
+        status = str(lead.get("crm_status") or "").strip().lower()
+        if status in ("failed", "error") and lead.get("crm_id"):
+            # an id left by a write that failed confirms nothing: keep it only as a place to look
+            lead["crm_id_unconfirmed"] = lead.pop("crm_id")
+        if status in ("", "failed", "error"):
             lead["crm_status"] = "pending" if has_crm(cfg) else "no_crm"  # a retry starts clean
         before = written.get(lead["lead_id"])
         if before and before.get("tier") == lead["tier"]:
@@ -2141,7 +2146,8 @@ def cmd_pipeline(args):
                           "owner": l.get("owner"), "flags": l["flags"]} for l in deliver],
              "dropped": dropped,
              "next": "Write why_now, opener and handoff_note on each lead in the file, then run audit."}
-    emit({"date": day.isoformat(), "backlog_merged": not args.no_backlog, "quota": quota,
+    emit({"date": day.isoformat(), "backlog_merged": not args.no_backlog,
+          "backlog_read": backlog_read, "quota": quota,
           "deliver": deliver, "held": held, "waiting": waiting, "nurture": nurture,
           "dropped": dropped, "summary": summary}, args.out, brief)
 
@@ -2543,7 +2549,7 @@ def _commit(args):
     for lead in data.get("deliver") or []:
         lid = lead.get("lead_id") or lead_id(lead)
         lead["tier"] = str(lead.get("tier") or "").strip().lower()
-        status = str(lead.get("crm_status") or "").lower()
+        status = str(lead.get("crm_status") or "").strip().lower()
         if not crm and lid in delivered_today and not ({lid} | sheet_keys(lead)) & on_sheet:
             # an earlier commit wrote the ledger and stopped before the lead sheet
             sheet.append(sheet_row(lead))
@@ -2584,7 +2590,12 @@ def _commit(args):
     # older day's file committed again, adds to the backlog and takes nothing away.
     stale = any(str(d) > day.isoformat() for d in load_state(ws, "runs.json"))
     merged = data.get("backlog_merged", "held" in data or "waiting" in data)
-    carried = load_backlog(ws) if stale or not merged else []
+    carried = load_backlog(ws)
+    if merged and not stale:
+        # leads queued after this result was made (a later run today) are not in it: keep them
+        read = data.get("backlog_read")
+        carried = [b for b in carried if (b.get("lead_id") or lead_id(b)) not in read] \
+            if isinstance(read, list) else []
     queue = retry if stale else (data.get("held") or []) + retry + (data.get("waiting") or [])
     backlog, queued = [], set()
     for lead in queue + carried:

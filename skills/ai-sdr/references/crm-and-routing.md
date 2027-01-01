@@ -83,7 +83,9 @@ The CRM belongs to the sales team. Treat it carefully.
 - **One record at a time, confirmed.** After each write, keep the returned id
   in the lead's `crm_id` and set `crm_status` to `synced`. If the write
   fails, set `crm_status` to `failed`; `commit` will queue it for the next
-  run instead of losing it. Every lead is `synced` or `failed` before
+  run instead of losing it. If that failed write left a record behind, its id
+  comes back the next day as `crm_id_unconfirmed`: look at that record first
+  and finish it instead of creating a second one. Every lead is `synced` or `failed` before
   `commit`: with a CRM configured, `commit` does not record a lead as
   delivered without one or the other, and warns about any it was handed
   still `pending`.

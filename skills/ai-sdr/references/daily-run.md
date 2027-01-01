@@ -405,7 +405,8 @@ locked file, a full disk), run it again with the same file: it adds to the
 lead sheet whatever the ledger already has and the sheet lacks. It dates
 the rows with the `date` inside `result.json`, so a commit run after
 midnight still belongs to the day the leads were scored for. A file with
-no `held` list, or an older day's file, never empties the backlog. To correct the wording of a
+no `held` list, an older day's file, or an earlier result of the same day
+never empties the backlog. To correct the wording of a
 lead delivered today, edit `why_now`, `opener` or `handoff_note` in
 `result.json` and run `commit` again: it updates the ledger, the lead sheet
 and the report's copy, and leaves the reps' own columns alone. (With a CRM,

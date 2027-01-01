@@ -1241,7 +1241,9 @@ The CRM belongs to the sales team. Treat it carefully.
 - **One record at a time, confirmed.** After each write, keep the returned id
   in the lead's `crm_id` and set `crm_status` to `synced`. If the write
   fails, set `crm_status` to `failed`; `commit` will queue it for the next
-  run instead of losing it. Every lead is `synced` or `failed` before
+  run instead of losing it. If that failed write left a record behind, its id
+  comes back the next day as `crm_id_unconfirmed`: look at that record first
+  and finish it instead of creating a second one. Every lead is `synced` or `failed` before
   `commit`: with a CRM configured, `commit` does not record a lead as
   delivered without one or the other, and warns about any it was handed
   still `pending`.
@@ -2024,7 +2026,8 @@ locked file, a full disk), run it again with the same file: it adds to the
 lead sheet whatever the ledger already has and the sheet lacks. It dates
 the rows with the `date` inside `result.json`, so a commit run after
 midnight still belongs to the day the leads were scored for. A file with
-no `held` list, or an older day's file, never empties the backlog. To correct the wording of a
+no `held` list, an older day's file, or an earlier result of the same day
+never empties the backlog. To correct the wording of a
 lead delivered today, edit `why_now`, `opener` or `handoff_note` in
 `result.json` and run `commit` again: it updates the ledger, the lead sheet
 and the report's copy, and leaves the reps' own columns alone. (With a CRM,

@@ -1482,6 +1482,29 @@ class Hardening(Base):
         rows = sdr.read_csv(sheet)
         self.assertEqual([r["rep_notes"] for r in rows], ["meeting booked"])
 
+    def test_a_failed_crm_write_is_not_delivered_the_next_day_without_a_new_write(self):
+        self.cfg["crm"]["system"] = "hubspot"
+        self.save_cfg()
+        result = self.pipeline([self.person(1)], "2026-03-10", "--ignore-quota")
+        result["deliver"][0].update(crm_id="c-1", crm_status="Failed ")  # created, then the task failed
+        self.assertEqual(self.commit(result)[1]["crm_failures_to_retry"], 1)
+        again = self.pipeline([], "2026-03-11", "--ignore-quota")
+        self.assertEqual(again["deliver"][0]["crm_status"], "pending")
+        out = self.commit(again, "2026-03-11")[1]  # nobody wrote it to the CRM today
+        self.assertEqual((out["committed"], out["crm_writes_not_confirmed"]), (0, 1))
+
+    def test_committing_an_earlier_result_of_the_day_again_keeps_later_held_leads(self):
+        self.cfg["goals"]["monthly"] = {"hot": 0, "warm": 22}
+        self.save_cfg()
+        morning = self.pipeline([self.person(n, signals=[]) for n in range(3)])
+        self.commit(morning)
+        noon = self.pipeline([self.person(n, signals=[]) for n in range(3, 6)])
+        self.commit(noon)
+        held = {b["lead_id"] for b in sdr.load_backlog(self.ws)}
+        self.assertGreaterEqual(len(held), 3)
+        self.commit(morning)  # a wording correction
+        self.assertEqual({b["lead_id"] for b in sdr.load_backlog(self.ws)}, held)
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")
