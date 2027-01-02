@@ -74,6 +74,10 @@ LEGAL_SUFFIXES = {
     # Arabic company words, already folded by fold_arabic()
     "شركه", "مؤسسه", "ش", "م", "ذ",
 }
+# Titles written in front of a person's name, folded by fold_arabic().
+HONORIFICS = {"dr", "mr", "mrs", "ms", "miss", "prof", "eng", "engr", "sir", "د", "ا", "دكتور",
+              "الدكتور", "دكتوره", "الدكتوره", "مهندس", "المهندس", "مهندسه", "المهندسه", "استاذ",
+              "الاستاذ", "استاذه", "الاستاذه", "السيد", "السيده"}
 # Shared inboxes reach a department, not the decision maker.
 GENERIC_MAILBOXES = {
     "info", "contact", "contactus", "hello", "hi", "sales", "support", "admin",
@@ -538,7 +542,35 @@ def norm_company(name):
     text = fold_arabic(text)
     text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
     tokens = [t for t in text.split() if t not in LEGAL_SUFFIXES]
-    return " ".join(tokens)
+    return " ".join(tokens or text.split())  # a name made only of such words is still a name
+
+
+def plain_letters(text):
+    """Latin letters without their accents: José is Jose. Arabic letters are left alone."""
+    split = unicodedata.normalize("NFD", str(text or ""))
+    return unicodedata.normalize("NFC", re.sub(r"[\u0300-\u036f]", "", split))
+
+
+def company_forms(name):
+    """The ways one company name is written: "A.B.C. Café & Co" is also "ABC Cafe and Co"."""
+    plain = re.sub(r"[.'\u2019]", "", plain_letters(name)).replace("&", " and ")
+    return [form for form in dict.fromkeys((norm_company(name), norm_company(plain))) if form]
+
+
+def norm_person(name):
+    """A person's name without what varies between sources: accents, a title in front
+    ("Dr."), a middle initial, "Hassan, Sara" and the space in "عبد الرحمن"."""
+    text = plain_letters(name)
+    if text.count(",") == 1:
+        last, first = text.split(",")
+        text = f"{first} {last}" if first.strip() and last.strip() else text
+    tokens = norm_company(text).split()
+    while len(tokens) > 2 and tokens[0] in HONORIFICS:
+        tokens = tokens[1:]
+    if len(tokens) > 2:
+        middle = [t for t in tokens[1:-1] if not re.fullmatch(r"[a-z]", t)]
+        tokens = [tokens[0]] + middle + [tokens[-1]]
+    return re.sub(r"\bعبد ", "عبد", " ".join(tokens))
 
 
 def norm_domain(value):
@@ -698,7 +730,7 @@ def account_key(record):
 
 
 def person_key(name, account):
-    person = norm_company(name)
+    person = norm_person(name)
     return f"{person}@{account}" if person and account else ""
 
 
@@ -1041,8 +1073,9 @@ def build_exclusion_index(ws):
         else:
             if norm_domain(row.get("domain")) and norm_domain(row.get("domain")) not in FREE_MAIL:
                 index["domain"][norm_domain(row.get("domain"))] = kind
+            for form in company_forms(row.get("company")):
+                index["name"][form] = kind
             if name:
-                index["name"][name] = kind
                 if not norm_domain(row.get("domain")):
                     index["name_only"][name] = kind
     return index
@@ -1069,8 +1102,9 @@ def exclusion_reason(index, cand):
         if listed in index["domain"]:
             return (f"excluded_{index['domain'][listed]}: the email address is on the domain of "
                     f"an excluded company ({listed})")
-    if name and name in index["name"]:
-        return f"excluded_{index['name'][name]}: company is on the exclusion list"
+    for form in company_forms(cand.get("company")):
+        if form in index["name"]:
+            return f"excluded_{index['name'][form]}: company is on the exclusion list"
     if name:
         # A row with no domain can only be matched by name, so match its longer
         # and shorter forms too ("Norvik" and "Norvik Technologies").

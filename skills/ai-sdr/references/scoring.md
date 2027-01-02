@@ -224,7 +224,9 @@ A candidate is dropped, with the reason, if:
   `excluded_partner`, `excluded_dnc`). `client`, `open_deal`, `competitor`
   and `partner` rows exclude the whole company. A `dnc` row excludes the
   whole company when it names nobody, and only that person when it has an
-  `email`, `contact_name` or `linkedin_url`.
+  `email`, `contact_name` or `linkedin_url`. Names match without accents,
+  a title in front ("Dr.", "د."), a middle initial or the order
+  ("Hassan, Sara"); an Arabic and a Latin spelling do not match each other.
 - the row has a company name but no domain, and the candidate's name starts
   with it or the reverse, such as "Norvik" and "Norvik Technologies"
   (`excluded_*_probable`)

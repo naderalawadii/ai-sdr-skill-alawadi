@@ -1541,6 +1541,26 @@ class Hardening(Base):
         self.assertEqual([sdr.as_number(v) for v in ("7 credits", "1,200", "2.5", "", "none", "-3")],
                          [7, 1200, 2.5, 0, 0, -3])
 
+    def test_a_name_written_another_way_is_still_on_the_exclusion_list(self):
+        people = (("Sara Hassan", "Dr. Sara Hassan"), ("Eng. Sara Hassan", "Sara Hassan"),
+                  ("José Núñez", "Jose Nunez"), ("Hassan, Sara", "Sara Hassan"),
+                  ("Sara Hassan", "Sara M. Hassan"), ("د. أحمد علي", "أحمد علي"),
+                  ("أحمد علي", "المهندس احمد على"), ("عبد الرحمن علي", "عبدالرحمن علي"))
+        for listed, found in people:
+            self.exclusions([{"type": "dnc", "contact_name": listed, "domain": "acme-logistics.test"}])
+            result = self.pipeline([candidate(contact_name=found, email="")])
+            self.assertEqual([d["reason"].split(":")[0] for d in result["dropped"]],
+                             ["excluded_dnc"], (listed, found))
+        for listed, found in (("Café Nile", "Cafe Nile"), ("Nile & Sons", "Nile and Sons"),
+                              ("A.B.C. Trading", "ABC Trading L.L.C."), ("The Company Ltd", "The Company Ltd")):
+            self.exclusions([{"type": "client", "company": listed}])
+            result = self.pipeline([candidate(company=found, domain="", email="")])
+            self.assertEqual([d["reason"].split(":")[0] for d in result["dropped"]],
+                             ["excluded_client"], (listed, found))
+        self.exclusions([{"type": "dnc", "contact_name": "Sara Hassan", "domain": "acme-logistics.test"}])
+        other = self.pipeline([candidate(contact_name="Mona Hassan", email="", linkedin_url="linkedin.com/in/m")])
+        self.assertEqual(other["dropped"], [])
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")
