@@ -109,6 +109,9 @@ EXCLUSION_ALIASES = {"company name": "company", "account": "company", "account n
                      "contact": "contact_name", "contact name": "contact_name", "name": "contact_name",
                      "notes": "note", "reason": "note"}
 NO_VALUES = {"", "none", "no", "n/a", "na", "null", "nil", "-"}
+# Words that turn an outcome around, folded by fold_arabic().
+NEGATIONS = {"no", "not", "never", "didn", "wasn", "isn", "hasn", "haven", "couldn", "cannot",
+             "didnt", "wont", "couldnt", "cant", "without", "لم", "لا", "ما", "مش", "مفيش", "غير", "لسه", "بدون"}
 # furthest stage a lead reached, weakest first
 OUTCOME_RANK = {"not_contacted": 0, "contacted": 1, "replied": 2, "meeting": 3,
                 "qualified": 4, "won": 5}
@@ -378,17 +381,29 @@ def norm_outcome(text):
     key = re.sub(r"[^\w]+", "_", fold_arabic(str(text or "").strip().lower())).strip("_")
     if not key or key in OUTCOME_RANK or key == "disqualified":
         return key
-    stages = (("disqualified", ("disqual", "unqualified", "not_a_fit", "not_fit", "bad_fit", "مرفوض",
-                                "مش_مناسب", "غير_مناسب")),
-              ("won", ("won", "signed", "customer", "تم_البيع", "اتقفل", "تعاقد")),
+    words = set(key.split("_"))
+
+    def says(marks):
+        return any("_" + fold_arabic(mark) in "_" + key for mark in marks)  # at the start of a word
+
+    rejected = ("disqual", "unqualified", "not_qualified", "not_a_fit", "not_fit", "bad_fit", "مرفوض",
+                "مش_مناسب", "غير_مناسب", "مش_مؤهل", "غير_مؤهل")
+    if not says(rejected) and (words & NEGATIONS or "_t_" in key + "_" or "مردش" in key or "ماردش" in key):
+        # "no reply" is not a reply and "no meeting" is not a meeting
+        if says(("answer", "repl", "respon", "رد", "الرد", "يرد", "بيرد")) or "ردش" in key:
+            return "contacted"
+        if says(("contact", "not_yet", "تواصل", "التواصل")):
+            return "not_contacted"
+        return key
+    stages = (("disqualified", rejected),
+              ("won", ("signed", "customer", "تم_البيع", "اتقفل", "تعاقد")),
               ("qualified", ("qualified", "opportunity", "proposal", "عرض_سعر")),
               ("meeting", ("meeting", "demo", "booked", "اجتماع", "ميتنج", "موعد")),
-              ("replied", ("repl", "respon", "interested", "رد")),
-              ("not_contacted", ("not_contacted", "no_contact", "not_yet")),
-              ("contacted", ("contact", "called", "emailed", "reached", "no_answer", "attempt",
-                             "تواصل", "اتصال", "اتصل")))
+              ("replied", ("repl", "respon", "interested", "رد", "الرد")),
+              ("contacted", ("contact", "called", "emailed", "reached", "attempt",
+                             "تواصل", "التواصل", "اتصال", "اتصل")))
     for stage, marks in stages:
-        if any(fold_arabic(mark) in key for mark in marks):
+        if says(marks) or (stage == "won" and "won" in words):
             return stage
     return key
 

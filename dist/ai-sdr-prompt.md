@@ -2654,7 +2654,8 @@ true.
 `won` or `disqualified`), `reason`, `updated`. Record the furthest stage
 reached. Without a CRM, reps fill the `outcome` column of `lead-sheet.csv`
 instead and `stats` reads it from there. Free text is read where its
-meaning is plain ("Meeting booked", "اجتماع", "Won!"); anything else is
+meaning is plain ("Meeting booked", "اجتماع", "Won!"; "no reply" and
+"ما ردش" count as contacted); anything else, such as "not interested", is
 listed under `outcomes_not_understood` instead of being counted as a stage.
 `stats` joins outcomes to the ledger and reports delivered, meetings,
 disqualified and rates by tier, signal, source, DMU role and owner.

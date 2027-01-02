@@ -1561,6 +1561,22 @@ class Hardening(Base):
         other = self.pipeline([candidate(contact_name="Mona Hassan", email="", linkedin_url="linkedin.com/in/m")])
         self.assertEqual(other["dropped"], [])
 
+    def test_an_outcome_that_says_no_is_not_read_as_a_success(self):
+        expected = {
+            "contacted": ("no reply", "No response yet", "didn't respond", "never replied", "called, no answer",
+                          "contacted, no reply", "تم التواصل ولم يرد",
+                          "ما ردش", "لم يرد", "مفيش رد", "اتصلت ومردش", "تم التواصل"),
+            "not_contacted": ("could not contact", "not contacted yet", "لم يتم التواصل"),
+            "disqualified": ("not qualified", "غير مؤهل", "unqualified"),
+            "replied": ("Interested", "replied", "تم الرد"),
+            "meeting": ("Meeting Booked", "اجتماع"), "won": ("closed won", "Won!")}
+        for stage, texts in expected.items():
+            for text in texts:
+                self.assertEqual(sdr.norm_outcome(text), stage, text)
+        for text in ("not interested", "no meeting booked", "won't buy", "not a customer",
+                     "assigned to Omar", "wonderful chat", "مش مهتم"):  # listed, never counted as a stage
+            self.assertNotIn(sdr.norm_outcome(text), list(sdr.OUTCOME_RANK) + ["disqualified"], text)
+
     def test_output_does_not_depend_on_the_console_code_page(self):
         import subprocess
         script = os.path.join(ROOT, "skills", "ai-sdr", "scripts", "sdr.py")
